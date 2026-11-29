@@ -6,7 +6,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HEXQUEST_DB=/data/hexquest.db \
-    HEXQUEST_AGENT_DELAY=0.35
+    HEXQUEST_AGENT_DELAY=1.2
 
 WORKDIR /app
 COPY requirements.txt .

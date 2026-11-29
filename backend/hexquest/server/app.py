@@ -121,7 +121,7 @@ def _replay_payload(store: MatchStore, match_id: str) -> dict:
             "final_scores": match["final_scores"], "seat_changes": len(store.seat_changes(match_id))}
 
 
-def create_app(agent_delay: float = 0.35, db: Optional[str] = None) -> FastAPI:
+def create_app(agent_delay: float = 1.2, db: Optional[str] = None) -> FastAPI:
     _json_line_logging()
     store = MatchStore(db or DEFAULT_DB)
     manager = MatchManager(store, agent_delay)
@@ -265,4 +265,4 @@ def create_app(agent_delay: float = 0.35, db: Optional[str] = None) -> FastAPI:
     return app
 
 
-app = create_app(float(os.environ.get("HEXQUEST_AGENT_DELAY", "0.35")))
+app = create_app(float(os.environ.get("HEXQUEST_AGENT_DELAY", "1.2")))

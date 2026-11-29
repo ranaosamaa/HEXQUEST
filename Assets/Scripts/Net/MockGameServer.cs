@@ -180,8 +180,11 @@ namespace HexQuest
             return sum;
         }
 
+        bool lastWasAttack;
+
         void Resolve(PlayerData p, ActionType type, HexCoord src, HexCoord dst)
         {
+            lastWasAttack = type == ActionType.Attack;
             string text;
             int amount = 0, rollA = 0, rollB = 0, defenderSeat = -1;
             bool won = false;
@@ -316,7 +319,7 @@ namespace HexQuest
         {
             while (!state.game_over && state.players[state.active_player].seat_type == SeatType.Agent)
             {
-                yield return new WaitForSeconds(0.45f);
+                yield return new WaitForSeconds(lastWasAttack ? 2.2f : 1.2f);   // natural pacing; fights get time for the caption
                 var p = state.players[state.active_player];
                 var choice = ChooseAgentAction(LegalActions(p));
                 Resolve(p, choice.action_type, choice.source, choice.target);

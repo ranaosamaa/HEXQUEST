@@ -220,17 +220,72 @@ namespace HexQuest
             else
                 hud.AddFeed(r.summary);
             if (r.actor < 0) return;
+            bool othersTurn = !IsLocalSeat(r.actor);
+            var res = r;
             if (r.action_type == ActionType.Attack && state != null)
             {
-                // dice first (the server's real faces), then the capture / repel effects on the board
                 var atk = state.players[Mathf.Clamp(r.actor, 0, state.players.Count - 1)];
                 int defSeat = r.defender >= 0 && r.defender < state.players.Count ? r.defender : atk.player_id;
-                var def = state.players[defSeat];
-                var res = r;
-                hud.Dice.Land(r, atk.name, Palette.ForPlayer(atk.player_id), def.name, Palette.ForPlayer(defSeat),
-                              () => PlayEffects(res));
+                if (IsLocalSeat(r.actor) || IsLocalSeat(defSeat))
+                {
+                    // a local human is in this fight: dice first (the server's real faces), then the board effects
+                    var def = state.players[defSeat];
+                    hud.Dice.Land(r, atk.name, Palette.ForPlayer(atk.player_id), def.name, Palette.ForPlayer(defSeat),
+                                  () => { if (othersTurn) ShowTurnCaption(res); PlayEffects(res); });
+                    return;
+                }
+                // nobody here is involved: no dice tray, the rolls are spelled out in the caption instead
+                if (hud.Dice.IsShowing && !hud.Dice.AwaitingRoll) hud.Dice.Hide();
             }
-            else PlayEffects(r);
+            if (othersTurn) ShowTurnCaption(r);
+            PlayEffects(r);
+        }
+
+        bool IsLocalSeat(int seat)
+        {
+            return state != null && state.your_seats != null && state.your_seats.Contains(seat);
+        }
+
+        /// <summary>Big centred text describing a turn someone else (agent, friend, autopilot) just made.</summary>
+        void ShowTurnCaption(ResultMessage r)
+        {
+            if (state == null || r.actor < 0 || r.actor >= state.players.Count) return;
+            string name = state.players[r.actor].name;
+            string title, detail = "";
+            float secs = 1.5f;
+            switch (r.action_type)
+            {
+                case ActionType.Move: title = name + " moves"; break;
+                case ActionType.Claim: title = name + " claims new land"; break;
+                case ActionType.Reinforce: title = name + " reinforces a hex"; break;
+                case ActionType.Gather: title = name + " gathers"; detail = "+" + r.amount + " coins"; break;
+                case ActionType.Upgrade: title = name + " upgrades their gathering"; break;
+                case ActionType.Attack:
+                {
+                    string defName = r.defender >= 0 && r.defender < state.players.Count ? state.players[r.defender].name : "a rival";
+                    string defCol = Palette.Hex(Palette.ForPlayer(r.defender >= 0 ? r.defender : r.actor));
+                    title = name + " attacks <color=#" + defCol + ">" + defName + "</color>!";
+                    string outcome = r.won ? "<color=#" + Palette.Hex(Palette.Gold) + ">Captured!</color>"
+                                           : "<color=#" + Palette.Hex(Palette.Danger) + ">Repelled</color>";
+                    detail = "rolled " + Faces(r.dice_a, r.roll_a) + "   vs   " + Faces(r.dice_b, r.roll_b) + "   -   " + outcome;
+                    secs = 2.2f;
+                    break;
+                }
+                default:
+                    title = name + " passes";
+                    if (r.summary != null && (r.summary.Contains("time") || r.summary.Contains("away") || r.summary.Contains("failed")))
+                        detail = r.summary;
+                    break;
+            }
+            if (r.actor_type == "autopilot") detail = string.IsNullOrEmpty(detail) ? "(autopilot)" : detail + "   (autopilot)";
+            hud.ShowAction(title, detail, Palette.ForPlayer(r.actor), secs);
+        }
+
+        static string Faces(List<int> dice, int total)
+        {
+            if (dice == null || dice.Count == 0) return total.ToString();
+            if (dice.Count == 1) return dice[0].ToString();
+            return string.Join(" + ", dice.ConvertAll(d => d.ToString()).ToArray()) + " = " + total;
         }
 
         void OnEvent(EventMessage e)

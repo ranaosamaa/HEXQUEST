@@ -36,7 +36,7 @@ from ..agents import make_agent
 from ..agents.greedy import GreedyAgent
 from ..engine import (apply_action, drop_player, events_for_round, new_game, observation, legal_actions,
                       scores, winners)
-from ..rules import DROP, PASS, RulesConfig
+from ..rules import ATTACK, DROP, PASS, RulesConfig
 from ..runner import PASS_ACTION, request_action
 from ..store import MatchStore, rebuild_state
 from . import protocol as P
@@ -102,6 +102,9 @@ class Seat:
         return getattr(self.agent, "model_version", "") if (self.kind == "agent" and self.agent) else ""
 
 
+ATTACK_PAUSE_FACTOR = 1.0     # extra pause after an attack, as a multiple of the agent delay
+
+
 class Match:
     def __init__(self, manager: "MatchManager", match_id: str, state, seed: int, seats: List[Seat],
                  settings: dict, store: Optional[MatchStore], agent_delay: float):
@@ -113,6 +116,7 @@ class Match:
         self.settings = settings
         self.store = store
         self.agent_delay = agent_delay
+        self.last_was_attack = False          # the previous turn was a fight (clients show dice / captions)
         self.conns: List[Conn] = []
         self.tokens: Dict[str, str] = {}      # token hash -> display name
         self.host_hash: Optional[str] = settings.get("host_hash")
@@ -404,7 +408,10 @@ class Match:
 
     async def _agent_turn(self, seat: int, agent, actor_type: str) -> None:
         if self.agent_delay:
-            await asyncio.sleep(self.agent_delay)
+            # A short "thinking" pause so agent turns read naturally; a little longer after a fight so the
+            # clients' dice and captions finish before the next move lands.
+            extra = ATTACK_PAUSE_FACTOR * self.agent_delay if self.last_was_attack else 0.0
+            await asyncio.sleep(self.agent_delay + extra)
         if self._mode_for(seat) != actor_type:     # a seat change landed during the pause
             return
         self.thinking = seat
@@ -446,6 +453,7 @@ class Match:
                 self._persist(self.store.snapshot, self.match_id, seq, after)
         # durable -> now it is the authoritative state and may be announced
         self.state, self.seq = after, seq
+        self.last_was_attack = action[0] == ATTACK
         self.manager.counters["actions"] += 1
         res = P.result_for_action(before, st.name, action, info, self.names, actor_type, seq, request_id)
         if summary:
@@ -633,7 +641,7 @@ def parse_seats(start: dict, n: int) -> List[tuple]:
 
 
 class MatchManager:
-    def __init__(self, store: Optional[MatchStore], agent_delay: float = 0.35):
+    def __init__(self, store: Optional[MatchStore], agent_delay: float = 1.2):
         self.store = store
         self.agent_delay = agent_delay
         self.matches: Dict[str, Match] = {}

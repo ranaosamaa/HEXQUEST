@@ -55,6 +55,10 @@ namespace HexQuest
         CanvasGroup group;
         float coinShown, coinGoal, landShown, landGoal;
         float bannerPop;
+        RectTransform actionRt;
+        CanvasGroup actionGroup;
+        Text actionTitle, actionDetail;
+        float actionAge = -1f, actionLife;
 
         public bool InfoVisible { get { return infoPanel.gameObject.activeSelf; } }
         public DiceTray Dice { get; private set; }
@@ -228,6 +232,15 @@ namespace HexQuest
             bannerText = UIKit.AddText(root, "", 38, Color.white, TextAnchor.MiddleCenter, false).Shadow(2.5f);
             bannerText.rectTransform.Place(UIKit.TC, UIKit.TC, new Vector2(0f, -200f), new Vector2(1200f, 56f));
 
+            // big centre caption for other players' turns (agents, friends, autopilot)
+            actionRt = UIKit.NewRect("ActionCaption", root).Place(UIKit.MC, UIKit.MC, new Vector2(0f, 170f), new Vector2(1500f, 200f));
+            actionGroup = actionRt.gameObject.AddComponent<CanvasGroup>();
+            actionGroup.alpha = 0f; actionGroup.blocksRaycasts = false; actionGroup.interactable = false;
+            actionTitle = UIKit.AddText(actionRt, "", 64, Color.white, TextAnchor.MiddleCenter, true).Shadow(3.5f);
+            actionTitle.rectTransform.Place(UIKit.TC, UIKit.TC, new Vector2(0f, 0f), new Vector2(1500f, 110f));
+            actionDetail = UIKit.AddText(actionRt, "", 36, Palette.Cream, TextAnchor.MiddleCenter, false).Shadow(2.5f);
+            actionDetail.rectTransform.Place(UIKit.TC, UIKit.TC, new Vector2(0f, -112f), new Vector2(1500f, 60f));
+
             tipText = UIKit.AddText(root, "", 26, Palette.Gold, TextAnchor.MiddleCenter, false).Shadow();
             tipText.rectTransform.Place(UIKit.BC, UIKit.BC, new Vector2(-40f, 204f), new Vector2(1000f, 40f));
 
@@ -387,7 +400,24 @@ namespace HexQuest
             feedText.text = sb.ToString();
         }
 
-        public void ClearFeed() { feed.Clear(); feedText.text = ""; tipText.text = ""; bannerText.text = ""; }
+        public void ClearFeed() { feed.Clear(); feedText.text = ""; tipText.text = ""; bannerText.text = ""; HideAction(); }
+
+        /// <summary>Large centred caption for a turn the local player did not make. Fades in, holds, fades out.</summary>
+        public void ShowAction(string title, string detail, Color color, float seconds = 1.6f)
+        {
+            if (actionRt == null) return;
+            actionTitle.text = title;
+            actionTitle.color = color;
+            actionDetail.text = detail ?? "";
+            actionLife = Mathf.Max(0.6f, seconds);
+            actionAge = 0f;
+        }
+
+        public void HideAction()
+        {
+            actionAge = -1f;
+            if (actionGroup != null) actionGroup.alpha = 0f;
+        }
 
         /// <summary>Why an action card is greyed out (proposal: clear reasons when an action is unavailable).</summary>
         public static string UnavailableReason(ActionType type, StateMessage s, int seat)
@@ -478,6 +508,18 @@ namespace HexQuest
             landShown = Mathf.MoveTowards(landShown, landGoal, Mathf.Max(8f, Mathf.Abs(landGoal - landShown) * 6f) * dt);
             if (coinText != null) coinText.text = Mathf.RoundToInt(coinShown).ToString();
             if (landText != null) landText.text = Mathf.RoundToInt(landShown).ToString();
+            if (actionAge >= 0f && actionGroup != null)
+            {
+                actionAge += dt;
+                const float fadeIn = 0.18f, fadeOut = 0.35f;
+                float a = actionAge < fadeIn ? actionAge / fadeIn
+                        : actionAge > actionLife - fadeOut ? Mathf.Clamp01((actionLife - actionAge) / fadeOut) : 1f;
+                actionGroup.alpha = a;
+                float pop = Mathf.Clamp01(1f - actionAge / fadeIn);
+                float sc = 1f + 0.12f * pop * pop;
+                actionRt.localScale = new Vector3(sc, sc, 1f);
+                if (actionAge >= actionLife) HideAction();
+            }
             if (bannerPop > 0f && bannerText != null)
             {
                 bannerPop = Mathf.Max(0f, bannerPop - dt * 3f);

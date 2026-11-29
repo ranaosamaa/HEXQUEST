@@ -9,7 +9,7 @@ services:
       - "8765:8765"
     environment:
       HEXQUEST_DB: /data/hexquest.db
-      HEXQUEST_AGENT_DELAY: "0.35"
+      HEXQUEST_AGENT_DELAY: "1.2"
       HEXQUEST_LOG_LEVEL: INFO
     volumes:
       - hexquest-data:/data
