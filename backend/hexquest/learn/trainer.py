@@ -57,6 +57,9 @@ class TrainConfig:
     init_path: str = ""
     clip: float = 10.0
     rules: dict = field(default_factory=dict)
+    # opponent pool for the non-self-play games ("best" = the best checkpoint so far)
+    opponents: tuple = ("greedy", "adaptive", "random", "best")
+    opponent_weights: tuple = (0.45, 0.15, 0.15, 0.25)
 
 
 # ----------------------------------------------------------------------------- learning maths
@@ -122,7 +125,7 @@ def play_training_game(agents, learner_seats, seed, rules: RulesConfig):
             apply_action(s, action)
 
     sc = scores(s)
-    returns = {seat: RETURN_SCALE * (sc[seat] - max(x for i, x in enumerate(sc) if i != seat)) / 100.0
+    returns = {seat: RETURN_SCALE * (sc[seat] - max(x for i, x in enumerate(sc) if i != seat)) / rules.score_unit
                for seat in learner_seats}
     return traj, returns, sc
 
@@ -178,7 +181,7 @@ def train(cfg: TrainConfig, log=print):
             learner_seats = list(range(n))
         else:                                         # one learner vs fixed opponents
             seat = rng.randrange(n)
-            opp = rng.choices(["greedy", "random", "best"], weights=[0.6, 0.15, 0.25])[0]
+            opp = rng.choices(list(cfg.opponents), weights=list(cfg.opponent_weights))[0]
             def make_opp(i):
                 if opp == "best":
                     return LearnerAgent(seed + i, weights=best_w, epsilon=0.05)

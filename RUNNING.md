@@ -50,7 +50,11 @@ python -m hexquest.tournament --agents greedy random --games 200
 python -m hexquest.tournament --agents learner greedy --games 200
 python -m hexquest.tournament --agents planner greedy --games 40
 python -m hexquest.tournament --agents learner planner greedy random --games 40
+python -m hexquest.tournament --agents adaptive greedy random --games 90 --events
 ```
+
+Add `--db data/tournament.db` to save every game for replay/audit, and `--report reports/t.md` to write a
+Markdown table (win rate with 95% CI, score, margin, territory, resource efficiency, latency, failures).
 
 Tips:
 
@@ -63,14 +67,48 @@ Tips:
   python -m hexquest.tournament --agents "planner:rollouts=30,horizon=3" greedy --games 60
   ```
 
-### Retrain the Learner (about 3 minutes)
+### Retrain the Learner (one command, about 6 minutes)
 
 ```bash
-python -m hexquest.learn.trainer --games 3000
-python -m hexquest.learn.evaluate --model models/learner_best.json --games 400
+python -m hexquest.learn.pipeline --games 3000 --runs 3 --eval-games 400
 ```
 
-Restart the server (window 1) afterwards so it loads the new model.
+Trains three independent runs, tests each against the untrained version on held-out seeds, registers
+every checkpoint in `models/registry.json`, writes `reports/learning_<date>.md/.json/.svg`, and deploys
+the best run only if its improvement is statistically supported. Restart the server (window 1)
+afterwards so it loads the new model. (`python -m hexquest.learn.trainer` and
+`python -m hexquest.learn.evaluate` still work on their own.)
+
+### Saved matches and replays
+
+Every match the server plays is stored in `data/hexquest.db` (SQLite).
+
+```bash
+python -m hexquest.replay --list                 # recent matches
+python -m hexquest.replay --show <match id>      # move-by-move log with dice, events, seat changes
+python -m hexquest.replay --verify-all           # re-simulate every match and check every state hash
+```
+
+In Unity: main menu > **Chronicles** replays any saved match (play/pause, step, speed, scrub).
+
+### Operations (backups, health, smoke test)
+
+```bash
+python -m hexquest.ops backup                    # consistent copy into data/backups/
+python -m hexquest.ops check                     # database integrity + every match replays
+python -m hexquest.ops smoke                     # health + live WebSocket match + persistence check
+```
+
+See `RUNBOOK.md` for deployment with Docker, restore, recovery and rollback.
+
+### Playing with friends, takeover and reconnect
+
+- In the lobby set a seat to **Friend**; give the other player the match code (in-game **Seats** panel).
+  They use main menu > **Join a Quest**. Choosing "Spectate" there watches without a seat.
+- In-game **Seats** panel: the host can **Take over** any AI seat and **Hand back** later (between turns).
+- If the connection drops, the client reconnects by itself and the server restores the board; meanwhile
+  the autopilot (or Pass, per the lobby's "If I drop" setting) covers your seat.
+- The book button opens the **Agent Inspector** (what each AI considered, latency, training curve).
 
 ---
 

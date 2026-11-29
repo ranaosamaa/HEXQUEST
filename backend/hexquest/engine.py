@@ -94,6 +94,8 @@ def new_game(n_players: int, seed: int, cfg: Optional[RulesConfig] = None) -> Ga
     s.rng = int.from_bytes(hashlib.sha256(f"dice:{seed}".encode()).digest()[:8], "big")
     s.schedule = _build_schedule(board, cfg, n_players, seed)
     _apply_events(s)
+    if not s.active[s.current]:          # a round-1 dropout removed seat 0: start with the first active seat
+        s.current = next(q for q in range(n_players) if s.active[q])
     return s
 
 
@@ -125,7 +127,7 @@ def _apply_events(s: GameState) -> None:
             _, center, delta = ev
             for c in range(s.board.n):
                 if s.board.distance(center, c) <= s.cfg.shift_radius and s.deposit[c] > 0:
-                    s.deposit[c] = max(0, min(s.cfg.deposit_max + 3, s.deposit[c] + delta))
+                    s.deposit[c] = max(0, min(s.cfg.deposit_cap, s.deposit[c] + delta))
         elif kind == "block":
             leaders = {s.leader[p] for p in range(s.n) if s.active[p]}
             for c in ev[1]:
@@ -184,6 +186,17 @@ def legal_actions(s: GameState, p: int) -> List[Action]:
     return out
 
 
+def attack_dice(s: GameState, src: int, dst: int):
+    """The individual faces an Attack from src to dst WOULD roll from this exact state (attacker first,
+    then defender, from the same dice stream apply_action uses). Server-side only: used to show the real
+    dice after the attack has been resolved, never before."""
+    rng, faces = s.rng, []
+    for _ in range(s.garrison[src] + s.garrison[dst]):
+        rng, z = _splitmix(rng)
+        faces.append(z % 6 + 1)
+    return faces[:s.garrison[src]], faces[s.garrison[src]:]
+
+
 def _roll(s: GameState, dice: int) -> int:
     total = 0
     for _ in range(dice):
@@ -222,7 +235,7 @@ def apply_action(s: GameState, action: Action, advance: bool = True):
             s.garrison[src] = max(1, s.garrison[src] - 1)
         info = (atk, dfn, won)
     elif atype == GATHER:
-        s.resources[p] += cfg.gather_base + s.level[p] + s.deposit[s.leader[p]]
+        s.resources[p] += cfg.gather_amount(s.level[p], s.deposit[s.leader[p]])
     elif atype == UPGRADE:
         s.resources[p] -= cfg.upgrade_cost(s.level[p])
         s.level[p] += 1
@@ -302,3 +315,48 @@ def advance_turn(s: GameState) -> None:
     """Pass the turn on. apply_action(..., advance=False) + advance_turn() == apply_action(...).
     Lets a trainer inspect the position right after its own move (the 'afterstate')."""
     _advance(s)
+
+
+# ---------------------------------------------------------------------------- snapshots and events
+
+_SNAPSHOT_FIELDS = ("round", "current", "done", "owner", "garrison", "deposit", "blocked_until",
+                    "leader", "resources", "level", "active", "rng", "steps")
+
+
+def state_to_dict(s: GameState) -> dict:
+    """Canonical, JSON-safe state for durable snapshots (server side only: includes the dice stream)."""
+    d = {k: getattr(s, k) for k in _SNAPSHOT_FIELDS}
+    d["rng"] = str(s.rng)              # 64-bit ints survive JSON as strings
+    return d
+
+
+def state_from_dict(d: dict, n_players: int, seed: int, cfg: Optional[RulesConfig] = None) -> GameState:
+    """Inverse of state_to_dict. The hidden event schedule is rebuilt from the seed."""
+    s = new_game(n_players, seed, cfg)
+    for k in _SNAPSHOT_FIELDS:
+        v = d[k]
+        setattr(s, k, list(v) if isinstance(v, list) else v)
+    s.rng = int(d["rng"])
+    return s
+
+
+def events_for_round(s: GameState, rnd: int, active_before: Optional[list] = None) -> list:
+    """Events that take effect at the start of round `rnd`, as public descriptions.
+    Only call this on the authoritative state, and only once the round has started (never ahead).
+    `active_before` (the seats' active flags before the round started) makes dropout reports exact."""
+    out = []
+    for ev in s.schedule.get(rnd, ()):
+        kind = ev[0]
+        if kind == "shift":
+            _, center, delta = ev
+            cells = [c for c in range(s.board.n)
+                     if s.board.distance(center, c) <= s.cfg.shift_radius and s.deposit[c] > 0]
+            out.append({"kind": "resource_shift", "cells": cells, "delta": delta, "duration": 0,
+                        "center": center})
+        elif kind == "block":
+            cells = [c for c in ev[1] if s.blocked_until[c] > rnd]
+            out.append({"kind": "blocked_cells", "cells": cells, "delta": 0,
+                        "duration": s.cfg.block_duration})
+        elif kind == "dropout" and not s.active[ev[1]] and (active_before is None or active_before[ev[1]]):
+            out.append({"kind": "dropout", "cells": [], "delta": 0, "duration": 0, "seat": ev[1]})
+    return out

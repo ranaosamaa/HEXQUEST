@@ -23,6 +23,12 @@ def expected_value(obs: GameState, action: Action, seat: int, weights: Sequence[
     return total / samples
 
 
+def top_candidates(actions, values, k: int = 6):
+    """[[action_type, src, dst, value], ...] best first - the shortlist shown by the agent inspector."""
+    ranked = sorted(zip(values, range(len(actions))), key=lambda t: t[0], reverse=True)[:k]
+    return [[*actions[i], round(float(v), 4)] for v, i in ranked]
+
+
 def fast_policy(s: GameState, legal, rng: random.Random) -> Action:
     """Cheap, biased-random playout policy: plausible play without evaluating every action."""
     cfg, gar, dep = s.cfg, s.garrison, s.deposit

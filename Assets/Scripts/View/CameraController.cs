@@ -16,7 +16,7 @@ namespace HexQuest
         bool dragging;
         Vector3 dragOrigin;
         float shakeAmp, shakeTime, shakeLeft;
-        const float MinSize = 3.5f, MaxSize = 15f;
+        const float MinSize = 3.5f, MaxSize = 24f;     // 24 fits the 169-hex board
 
         void Awake()
         {

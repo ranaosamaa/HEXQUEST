@@ -64,22 +64,23 @@ def features(s: GameState, p: int) -> List[float]:
     best_cells = max(cells[q] for q in others)
     progress = (rnd - 1) / cfg.rounds
     leader = s.leader[p]
-    income = (cfg.gather_base + s.level[p] + dep[leader]) if leader >= 0 else 0
+    income = cfg.gather_amount(s.level[p], dep[leader]) if leader >= 0 else 0
+    ru, su = cfg.resource_unit, cfg.score_unit
     res = s.resources[p]
 
     return [
         cells[p] / n_cells,
         (cells[p] - best_cells) / n_cells,
-        res / 30.0,
-        (sc[p] - best_sc) / 100.0,
-        income / 6.0,
-        my_dep / 10.0,
+        res / ru,
+        (sc[p] - best_sc) / su,
+        income / cfg.income_unit,
+        my_dep / (5.0 * cfg.start_deposit),
         my_gar / (n_cells / 2.0),
         exposed / 8.0,
         attack_opts / 8.0,
         expandable / 12.0,
         s.level[p] * (1.0 - progress),
-        (res / 30.0) * progress,
+        (res / ru) * progress,
     ]
 
 

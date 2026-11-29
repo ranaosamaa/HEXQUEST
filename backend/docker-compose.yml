@@ -1,0 +1,19 @@
+# docker compose up -d --build        start (or update) the service
+# docker compose logs -f              structured JSON logs
+# docker compose exec server python -m hexquest.ops backup --out /data/backups
+services:
+  server:
+    build: .
+    image: hexquest-server:${HEXQUEST_TAG:-latest}
+    ports:
+      - "8765:8765"
+    environment:
+      HEXQUEST_DB: /data/hexquest.db
+      HEXQUEST_AGENT_DELAY: "0.35"
+      HEXQUEST_LOG_LEVEL: INFO
+    volumes:
+      - hexquest-data:/data
+    restart: unless-stopped
+
+volumes:
+  hexquest-data:

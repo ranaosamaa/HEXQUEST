@@ -16,13 +16,31 @@ namespace HexQuest
     {
         public event Action<StateMessage> StateReceived;
         public event Action<ResultMessage> ResultReceived;
+        // Offline practice has no events, seat changes, agent traces or network status: never raised.
+        public event Action<EventMessage> EventReceived { add { } remove { } }
+        public event Action<SeatUpdateMessage> SeatUpdated { add { } remove { } }
+        public event Action<DecisionMessage> DecisionReceived { add { } remove { } }
+        public event Action<ConnectionStatus, string> StatusChanged { add { } remove { } }
         public int LocalPlayerId => 0;
+        static readonly List<int> OnlySeatZero = new List<int> { 0 };
+        public IList<int> LocalSeats => OnlySeatZero;
+        public bool IsHost => true;
+        public string MatchId => state != null ? state.match_id : "";
+        public bool SupportsSeatControl => false;
 
-        const int ClaimCost = 5;
-        const int ReinforceCost = 3;
+        public void RequestSeat(int seat, string change)
+        {
+            if (ResultReceived != null)
+                ResultReceived(new ResultMessage { accepted = false, actor = -1, error = "offline",
+                                                   summary = "Seat control needs the game server (offline practice mode)." });
+        }
+
+        static readonly RulesInfo Rules = new RulesInfo();     // same numbers as the server's rules v1.1
+        static int ClaimCost => Rules.claim_cost;
+        static int ReinforceCost => Rules.reinforce_cost;
         const int MaxGarrison = 9;
         const int MaxGatherLevel = 3;
-        static int UpgradeCost(int level) => 8 + 6 * level;
+        static int UpgradeCost(int level) => Rules.UpgradeCost(level);
 
         StateMessage state;
         Dictionary<HexCoord, CellData> cellMap;
@@ -73,7 +91,7 @@ namespace HexQuest
 
             foreach (var c in HexCoord.InRadius(config.board_radius))
             {
-                var cell = new CellData { coord = c, owner = -1, deposit = rng.Next(100) < 30 ? rng.Next(1, 4) : 0 };
+                var cell = new CellData { coord = c, owner = -1, deposit = rng.Next(100) < 30 ? rng.Next(1, 7) : 0 };
                 state.cells.Add(cell);
                 cellMap[c] = cell;
             }
@@ -90,10 +108,10 @@ namespace HexQuest
                     seat_type = i == 0 ? SeatType.Human : SeatType.Agent,
                     controller_id = i == 0 ? "local-user" : "mock-agent-v0",
                     leader = start,
-                    resources = 10,
+                    resources = 20,
                 });
                 var home = cellMap[start];
-                home.owner = i; home.garrison = 2; home.deposit = 2;
+                home.owner = i; home.garrison = 2; home.deposit = 4;
             }
         }
 
@@ -155,18 +173,20 @@ namespace HexQuest
             return list;
         }
 
-        int RollDice(int units)
+        int RollDice(int units, List<int> faces)
         {
             int sum = 0;
-            for (int i = 0; i < units; i++) sum += rng.Next(1, 7);
+            for (int i = 0; i < units; i++) { int f = rng.Next(1, 7); faces.Add(f); sum += f; }
             return sum;
         }
 
         void Resolve(PlayerData p, ActionType type, HexCoord src, HexCoord dst)
         {
             string text;
-            int amount = 0, rollA = 0, rollB = 0;
+            int amount = 0, rollA = 0, rollB = 0, defenderSeat = -1;
             bool won = false;
+            var facesA = new List<int>();
+            var facesB = new List<int>();
             switch (type)
             {
                 case ActionType.Move:
@@ -196,8 +216,9 @@ namespace HexQuest
                 {
                     var atkCell = cellMap[src];
                     var defCell = cellMap[dst];
-                    int atk = RollDice(atkCell.garrison);
-                    int def = RollDice(defCell.garrison);
+                    defenderSeat = defCell.owner;
+                    int atk = RollDice(atkCell.garrison, facesA);
+                    int def = RollDice(defCell.garrison, facesB);
                     bool win = atk > def;                       // ties favour the defender
                     rollA = atk; rollB = def; won = win;
                     string defender = state.players[defCell.owner].name;
@@ -214,7 +235,7 @@ namespace HexQuest
 
                 case ActionType.Gather:
                 {
-                    int gain = 1 + p.gather_level + cellMap[p.leader].deposit;
+                    int gain = Rules.gather_base + Rules.gather_per_level * p.gather_level + cellMap[p.leader].deposit;
                     p.resources += gain;
                     amount = gain;
                     text = $"{p.name} gathers +{gain}";
@@ -235,7 +256,8 @@ namespace HexQuest
             ResultReceived?.Invoke(new ResultMessage
             {
                 actor = p.player_id, action_type = type, accepted = true, summary = text,
-                target = dst, amount = amount, roll_a = rollA, roll_b = rollB, won = won,
+                target = dst, source = src, amount = amount, roll_a = rollA, roll_b = rollB, won = won,
+                dice_a = facesA, dice_b = facesB, defender = defenderSeat,
             });
         }
 
@@ -273,10 +295,12 @@ namespace HexQuest
             {
                 int owned = 0;
                 foreach (var c in state.cells) if (c.owner == p.player_id) owned++;
-                p.score = owned * 10 + p.resources;
+                p.score = owned * Rules.points_per_cell + p.resources * Rules.points_per_resource;
             }
 
             state.legal_actions = new List<LegalAction>();
+            state.your_seats = new List<int> { 0 };
+            state.rules = Rules;
             if (!state.game_over)
             {
                 var active = state.players[state.active_player];

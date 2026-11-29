@@ -8,16 +8,19 @@ namespace HexQuest
 {
     /// <summary>
     /// The client's brain during a match. It NEVER changes game state: it shows the latest authoritative
-    /// StateMessage, lets the human pick one of the server's legal actions, sends it back, and plays the
-    /// sounds and effects for results the server reports.
+    /// StateMessage, lets the human pick one of the server's legal actions for a seat they control, sends it
+    /// back, and plays the sounds and effects for results the server reports. The same code drives live play,
+    /// spectating (no seats) and replays (ReplayConnection).
     /// </summary>
     public class GameController : MonoBehaviour
     {
         public event Action<StateMessage> MatchFinished;
         public event Action<string, bool> ConnectionProblem;     // message, hadState
         public event Action PauseRequested;
+        public event Action InspectorRequested;
 
         public bool InputEnabled = true;
+        public bool ReplayMode;
 
         IGameConnection conn;
         HexGridView grid;
@@ -29,13 +32,40 @@ namespace HexQuest
         StateMessage state;
         ActionType? pending;
         HexCoord? attackTarget;
-        bool awaitingServer, finishedRaised;
-        int lastActive = -2;
+        bool awaitingServer, finishedRaised, reconnecting;
+        int lastActive = -2, lastTurnId = -1;
+        float turnDeadline;                    // Time.unscaledTime when the current human turn expires (0 = none)
         string infoKind = "";
 
+        // agent inspector data: every decision trace seen this match, per seat
+        readonly Dictionary<int, List<DecisionMessage>> decisions = new Dictionary<int, List<DecisionMessage>>();
+        public IDictionary<int, List<DecisionMessage>> Decisions { get { return decisions; } }
+        public StateMessage State { get { return state; } }
+        public IGameConnection Connection { get { return conn; } }
+
         public bool HasPending { get { return pending.HasValue; } }
-        bool IsMyTurn { get { return conn != null && state != null && !state.game_over && state.active_player == conn.LocalPlayerId; } }
-        int Me { get { return conn != null ? conn.LocalPlayerId : 0; } }
+        bool IsMyTurn
+        {
+            get
+            {
+                return conn != null && state != null && !state.game_over && !reconnecting &&
+                       state.your_seats != null && state.your_seats.Contains(state.active_player) &&
+                       state.legal_actions.Count > 0;
+            }
+        }
+        /// <summary>The seat the HUD shows: the one acting now if it is ours, else our main seat.</summary>
+        int Me
+        {
+            get
+            {
+                if (state == null) return 0;
+                if (state.your_seats != null && state.your_seats.Contains(state.active_player)) return state.active_player;
+                if (state.your_seats != null && state.your_seats.Count > 0) return state.your_seats[0];
+                return conn != null ? Mathf.Clamp(conn.LocalPlayerId, 0, state.players.Count - 1) : 0;
+            }
+        }
+        public int LocalSeat { get { return Me; } }
+        public bool IsSpectator { get { return state != null && (state.your_seats == null || state.your_seats.Count == 0); } }
 
         public void Init(HexGridView gridView, HudController hudController, CameraController cameraController,
                          Camera camera, FxManager effects)
@@ -46,7 +76,9 @@ namespace HexQuest
             hud.CancelClicked += CancelSelection;
             hud.FocusClicked += FocusOnLeader;
             hud.StatsClicked += ShowStats;
-            hud.SeatsClicked += ShowSeats;
+            hud.SeatsClicked += ToggleSeats;
+            hud.SeatActionClicked += OnSeatAction;
+            hud.InspectorClicked += () => { if (InspectorRequested != null) InspectorRequested(); };
         }
 
         public void BeginMatch(IGameConnection connection, MatchConfig cfg)
@@ -55,9 +87,16 @@ namespace HexQuest
             conn = connection;
             conn.StateReceived += OnState;
             conn.ResultReceived += OnResult;
+            conn.EventReceived += OnEvent;
+            conn.SeatUpdated += OnSeatUpdate;
+            conn.DecisionReceived += OnDecision;
+            conn.StatusChanged += OnStatus;
             hud.ClearFeed();
             hud.HideInfo();
-            hud.SetBanner("Summoning the realm...");
+            hud.HideSeatPanel();
+            hud.HideConnectionBanner();
+            hud.SetReplayMode(ReplayMode);
+            hud.SetBanner(ReplayMode ? "Loading the chronicle..." : cfg.IsJoin ? "Joining the quest..." : "Summoning the realm...");
             conn.Connect(cfg);
         }
 
@@ -67,12 +106,20 @@ namespace HexQuest
             {
                 conn.StateReceived -= OnState;
                 conn.ResultReceived -= OnResult;
+                conn.EventReceived -= OnEvent;
+                conn.SeatUpdated -= OnSeatUpdate;
+                conn.DecisionReceived -= OnDecision;
+                conn.StatusChanged -= OnStatus;
                 conn.Disconnect();
                 conn = null;
             }
             if (grid != null) grid.Clear();
+            if (hud != null && hud.Dice != null) hud.Dice.Hide();
             state = null; pending = null; attackTarget = null;
-            awaitingServer = false; finishedRaised = false; lastActive = -2;
+            awaitingServer = false; finishedRaised = false; reconnecting = false;
+            lastActive = -2; lastTurnId = -1; turnDeadline = 0f;
+            decisions.Clear();
+            if (hud != null) { hud.SetTimer("", false); hud.HideConnectionBanner(); }
         }
 
         void OnDestroy() { EndMatch(); }
@@ -80,7 +127,11 @@ namespace HexQuest
         /// <summary>Escape: cancel a half-made choice first, otherwise ask for the pause menu.</summary>
         public void HandleEscape()
         {
-            if (pending.HasValue || hud.InfoVisible) { CancelSelection(); hud.HideInfo(); return; }
+            if (hud.Dice.AwaitingRoll) { hud.Dice.Cancel(); return; }
+            if (pending.HasValue || hud.InfoVisible || hud.SeatPanelVisible)
+            {
+                CancelSelection(); hud.HideInfo(); hud.HideSeatPanel(); return;
+            }
             if (PauseRequested != null) PauseRequested();
         }
 
@@ -101,24 +152,52 @@ namespace HexQuest
             }
             grid.Refresh(s, first);
             grid.ClearHighlights();
-            hud.Refresh(s, Me, null);
+            hud.Refresh(s, Me, null, IsMyTurn);
+            if (hud.SeatPanelVisible) RefreshSeatPanel();
+
+            bool myTurn = IsMyTurn;
+            if (myTurn && s.deadline_seconds > 0f)
+            {
+                if (s.turn_id != lastTurnId || turnDeadline <= 0f) turnDeadline = Time.unscaledTime + s.deadline_seconds;
+            }
+            else turnDeadline = 0f;
+            lastTurnId = s.turn_id;
 
             if (s.game_over)
             {
-                hud.SetBanner("The quest is over");
-                if (!finishedRaised)
+                hud.SetBanner(ReplayMode ? "The chronicle ends" : "The quest is over");
+                hud.SetTimer("", false);
+                if (!finishedRaised && !ReplayMode)
                 {
                     finishedRaised = true;
                     if (MatchFinished != null) MatchFinished(s);
                 }
             }
-            else if (IsMyTurn)
+            else if (myTurn)
             {
-                hud.SetBanner("Your turn - choose a deed", lastActive != Me);
-                if (lastActive != Me && !first) AudioManager.PlaySfx("turn", 0.8f, 0f);
+                string who = s.your_seats.Count > 1 ? s.players[s.active_player].name + ": your turn" : "Your turn - choose a deed";
+                hud.SetBanner(who, lastActive != s.active_player);
+                if (lastActive != s.active_player && !first) AudioManager.PlaySfx("turn", 0.8f, 0f);
+                ShowSuggestion();
             }
-            else hud.SetBanner(s.players[s.active_player].name + " is plotting...");
+            else
+            {
+                var actor = s.players[s.active_player];
+                string how = actor.controller_type == "autopilot" ? " (autopilot)" : "";
+                hud.SetBanner(actor.name + how + (actor.seat_type == SeatType.Human && how == "" ? " is deciding..." : " is plotting..."));
+            }
             lastActive = s.active_player;
+        }
+
+        void ShowSuggestion()
+        {
+            if (state == null || !state.assistance || !state.has_suggestion || state.suggestion == null) return;
+            var sug = state.suggestion;
+            bool positional = sug.action_type == ActionType.Move || sug.action_type == ActionType.Claim ||
+                              sug.action_type == ActionType.Reinforce || sug.action_type == ActionType.Attack;
+            if (positional) grid.SetHighlight(sug.target, Highlight.Selected);
+            hud.SetHint("Advisor suggests: " + sug.action_type + (positional ? " " + sug.target : "") +
+                        (sug.action_type == ActionType.Attack ? "  (" + Mathf.RoundToInt(sug.odds * 100f) + "% to win)" : ""));
         }
 
         void OnResult(ResultMessage r)
@@ -126,6 +205,7 @@ namespace HexQuest
             if (!r.accepted)
             {
                 awaitingServer = false;
+                if (hud.Dice.IsShowing && !hud.Dice.AwaitingRoll) hud.Dice.Hide();
                 hud.AddFeed(r.summary, true);
                 if (r.error == "connection")
                 {
@@ -134,8 +214,104 @@ namespace HexQuest
                 else AudioManager.PlaySfx("error", 0.7f, 0f);
                 return;
             }
-            hud.AddFeed("<color=#" + Palette.Hex(Palette.ForPlayer(r.actor)) + ">> </color>" + r.summary);
-            PlayEffects(r);
+            string tag = r.actor_type == "autopilot" ? " <i>(autopilot)</i>" : "";
+            if (r.actor >= 0)
+                hud.AddFeed("<color=#" + Palette.Hex(Palette.ForPlayer(r.actor)) + ">> </color>" + r.summary + tag);
+            else
+                hud.AddFeed(r.summary);
+            if (r.actor < 0) return;
+            if (r.action_type == ActionType.Attack && state != null)
+            {
+                // dice first (the server's real faces), then the capture / repel effects on the board
+                var atk = state.players[Mathf.Clamp(r.actor, 0, state.players.Count - 1)];
+                int defSeat = r.defender >= 0 && r.defender < state.players.Count ? r.defender : atk.player_id;
+                var def = state.players[defSeat];
+                var res = r;
+                hud.Dice.Land(r, atk.name, Palette.ForPlayer(atk.player_id), def.name, Palette.ForPlayer(defSeat),
+                              () => PlayEffects(res));
+            }
+            else PlayEffects(r);
+        }
+
+        void OnEvent(EventMessage e)
+        {
+            hud.AddFeed("<color=#" + Palette.Hex(Palette.Gold) + ">EVENT</color>  " + e.summary);
+            if (!grid.IsBuilt) return;
+            AudioManager.PlaySfx(e.kind == "blocked_cells" ? "block" : "upgrade", 0.7f);
+            Color c = e.kind == "blocked_cells" ? Palette.Danger : (e.delta > 0 ? Palette.Gold : Palette.Dim);
+            foreach (var cell in e.cells) fx.Ring(grid.WorldPosition(cell), c, 0.4f, 1.6f, 0.9f);
+            if (e.cells.Count > 0)
+                fx.FloatText(grid.WorldPosition(e.cells[0]) + new Vector3(0f, 0.8f, 0f),
+                             e.kind == "blocked_cells" ? "Blocked!" : (e.delta > 0 ? "Surge!" : "Depleted"), c, 1f);
+        }
+
+        void OnSeatUpdate(SeatUpdateMessage u)
+        {
+            if (!u.accepted)
+            {
+                hud.AddFeed("Seat change refused: " + Friendly(u.error), true);
+                AudioManager.PlaySfx("error", 0.7f, 0f);
+                return;
+            }
+            string name = state != null && u.seat >= 0 && u.seat < state.players.Count ? state.players[u.seat].name : "Seat " + (u.seat + 1);
+            string text;
+            switch (u.reason)
+            {
+                case "takeover": text = name + " is now played by a human"; break;
+                case "handback": text = name + " was handed back to " + (string.IsNullOrEmpty(u.agent_spec) ? "an agent" : u.agent_spec); break;
+                case "resume": text = name + ": the human is back in control"; break;
+                case "disconnect": text = name + " disconnected" + (u.@new == "autopilot" ? " - autopilot takes over" : ""); break;
+                case "reconnect": text = name + " reconnected"; break;
+                case "join": text = name + " joined"; break;
+                case "timeout_autopilot": case "disconnected_autopilot": text = name + " missed too many turns - autopilot plays"; break;
+                case "dropout": text = name + " left the quest"; break;
+                case "spectate": text = name + " is now spectating"; break;
+                default: text = name + ": " + u.reason; break;
+            }
+            hud.AddFeed("<color=#" + Palette.Hex(Palette.ForPlayer(u.seat)) + ">SEAT</color>  " + text);
+        }
+
+        static string Friendly(string code)
+        {
+            switch (code)
+            {
+                case "mid_turn": return "that seat is in the middle of its turn - try again in a moment";
+                case "not_authorised": return "only the host can take over agent seats";
+                case "not_seat_owner": return "you do not control that seat";
+                case "seat_taken": return "someone already controls that seat";
+                case "seat_inactive": return "that hero has left the quest";
+                case "match_over": return "the quest is over";
+                default: return code;
+            }
+        }
+
+        void OnDecision(DecisionMessage d)
+        {
+            List<DecisionMessage> list;
+            if (!decisions.TryGetValue(d.seat, out list)) { list = new List<DecisionMessage>(); decisions[d.seat] = list; }
+            list.Add(d);
+            if (list.Count > 200) list.RemoveAt(0);
+        }
+
+        void OnStatus(ConnectionStatus status, string message)
+        {
+            switch (status)
+            {
+                case ConnectionStatus.Reconnecting:
+                    reconnecting = true;
+                    hud.SetConnectionBanner(message, Palette.Danger);
+                    break;
+                case ConnectionStatus.Connected:
+                    if (reconnecting) hud.AddFeed(message);
+                    reconnecting = false;
+                    hud.HideConnectionBanner();
+                    break;
+                case ConnectionStatus.Lost:
+                    reconnecting = false;
+                    hud.SetConnectionBanner(message, Palette.Danger);
+                    break;
+            }
+            if (state != null) hud.Refresh(state, Me, pending, IsMyTurn);
         }
 
         void PlayEffects(ResultMessage r)
@@ -189,8 +365,10 @@ namespace HexQuest
 
         void Update()
         {
+            UpdateTimer();
             if (state == null || !InputEnabled) return;
             if (!IsMyTurn || awaitingServer) return;
+            if (hud.Dice.AwaitingRoll) return;                 // the dice tray owns Space / Enter / Esc now
 
             if (Input.GetKeyDown(KeyCode.Space)) SubmitPass();
             for (int i = 0; i < HudController.CardOrder.Length; i++)
@@ -205,21 +383,53 @@ namespace HexQuest
 
             var type = pending.Value;
             var matches = state.legal_actions.FindAll(a => a.action_type == type && a.target == coord);
-            if (matches.Count == 0) return;
+            if (matches.Count == 0)
+            {
+                hud.SetBanner(type + " is not possible on that hex - pick a glowing one");
+                return;
+            }
 
             var chosen = matches[0];
             if (type == ActionType.Attack) chosen = StrongestAttacker(matches);
 
-            if (type == ActionType.Attack && !(attackTarget.HasValue && attackTarget.Value == coord))
+            if (type == ActionType.Attack)
             {
+                // Rolling the dice is the confirmation: show the tray, the player presses Roll.
                 attackTarget = coord;
                 HighlightTargets(type);
                 grid.SetHighlight(coord, Highlight.Selected);
-                hud.SetBanner("Click again to confirm the attack");
+                var me = state.players[state.active_player];
+                int defSeat = OwnerOf(coord);
+                string defName = defSeat >= 0 ? state.players[defSeat].name : "the defender";
+                string odds = state.assistance && chosen.odds > 0f ? "Advisor: " + Mathf.RoundToInt(chosen.odds * 100f) + "% chance to win" : "";
+                var pick = chosen;
+                hud.Dice.ShowReady(me.name, Palette.ForPlayer(me.player_id), GarrisonAt(chosen.source),
+                                   defName, Palette.ForPlayer(Mathf.Max(0, defSeat)), GarrisonAt(coord), odds,
+                                   () => Submit(pick), CancelSelection);
+                hud.SetBanner("Roll the dice to attack!");
                 AudioManager.PlaySfx("ui_click", 0.8f);
                 return;
             }
             Submit(chosen);
+        }
+
+        void UpdateTimer()
+        {
+            if (turnDeadline <= 0f || state == null || !IsMyTurn) { if (hud != null && turnDeadline <= 0f) hud.SetTimer("", false); return; }
+            float left = Mathf.Max(0f, turnDeadline - Time.unscaledTime);
+            hud.SetTimer(Mathf.CeilToInt(left) + "s", left <= 10f);
+        }
+
+        int GarrisonAt(HexCoord c)
+        {
+            foreach (var cell in state.cells) if (cell.coord == c) return cell.garrison;
+            return 1;
+        }
+
+        int OwnerOf(HexCoord c)
+        {
+            foreach (var cell in state.cells) if (cell.coord == c) return cell.owner;
+            return -1;
         }
 
         LegalAction StrongestAttacker(List<LegalAction> options)
@@ -234,21 +444,32 @@ namespace HexQuest
 
         void OnActionClicked(ActionType type)
         {
-            if (!InputEnabled || !IsMyTurn || awaitingServer) return;
-
-            if (type == ActionType.Gather || type == ActionType.Upgrade)
+            if (!InputEnabled || state == null) return;
+            if (hud.Dice.AwaitingRoll) hud.Dice.Hide();
+            if (!IsMyTurn || awaitingServer)
             {
-                var a = state.legal_actions.Find(x => x.action_type == type);
-                if (a != null) Submit(a);
+                hud.SetBanner(state.game_over ? "The quest is over" : IsSpectator ? "You are watching - you control no seat" : "Wait for your turn");
                 return;
             }
 
-            if (!state.legal_actions.Exists(x => x.action_type == type)) return;
+            if (!state.legal_actions.Exists(x => x.action_type == type))
+            {
+                hud.SetBanner(HudController.UnavailableReason(type, state, Me));
+                AudioManager.PlaySfx("error", 0.5f, 0f);
+                return;
+            }
+
+            if (type == ActionType.Gather || type == ActionType.Upgrade)
+            {
+                Submit(state.legal_actions.Find(x => x.action_type == type));
+                return;
+            }
+
             pending = type;
             attackTarget = null;
             hud.HideInfo();
             HighlightTargets(type);
-            hud.Refresh(state, Me, pending);
+            hud.Refresh(state, Me, pending, IsMyTurn);
             hud.SetBanner(type + ": click a glowing hex");
         }
 
@@ -263,15 +484,16 @@ namespace HexQuest
         void CancelSelection()
         {
             if (state == null) return;
+            if (hud.Dice.AwaitingRoll) hud.Dice.Hide();
             pending = null; attackTarget = null;
             grid.ClearHighlights();
-            hud.Refresh(state, Me, null);
-            if (IsMyTurn) hud.SetBanner("Your turn - choose a deed");
+            hud.Refresh(state, Me, null, IsMyTurn);
+            if (IsMyTurn) { hud.SetBanner("Your turn - choose a deed"); ShowSuggestion(); }
         }
 
         void SubmitPass()
         {
-            if (!InputEnabled || !IsMyTurn || awaitingServer) return;
+            if (!InputEnabled || !IsMyTurn || awaitingServer || hud.Dice.AwaitingRoll) return;
             var a = state.legal_actions.Find(x => x.action_type == ActionType.Pass);
             if (a != null) Submit(a);
         }
@@ -282,18 +504,42 @@ namespace HexQuest
             pending = null; attackTarget = null;
             grid.ClearHighlights();
             hud.SetBanner("Awaiting the realm...");
+            hud.SetHint("");
 
             conn.SubmitAction(new ActionRequest
             {
                 match_id = state.match_id,
                 turn_id = state.turn_id,
-                player_id = Me,
+                player_id = state.active_player,
                 action_type = a.action_type,
                 source = a.source,
                 target = a.target,
                 request_id = Guid.NewGuid().ToString(),
                 expected_state_revision = state.state_revision,
             });
+        }
+
+        // =============================================================== seats
+
+        void ToggleSeats()
+        {
+            if (state == null) return;
+            if (hud.SeatPanelVisible) { hud.HideSeatPanel(); return; }
+            hud.HideInfo();
+            RefreshSeatPanel();
+        }
+
+        void RefreshSeatPanel()
+        {
+            hud.ShowSeatPanel(state, state.your_seats, conn != null && conn.IsHost,
+                              conn != null && conn.SupportsSeatControl && !ReplayMode, conn != null ? conn.MatchId : "");
+        }
+
+        void OnSeatAction(int seat, string change)
+        {
+            if (conn == null || state == null) return;
+            conn.RequestSeat(seat, change);
+            AudioManager.PlaySfx("ui_click", 0.8f);
         }
 
         // =============================================================== info panels
@@ -317,6 +563,7 @@ namespace HexQuest
         {
             if (state == null) return;
             if (hud.InfoVisible && infoKind == "stats") { hud.HideInfo(); return; }
+            hud.HideSeatPanel();
             infoKind = "stats";
             var owned = new int[state.players.Count];
             foreach (var c in state.cells) if (c.owner >= 0) owned[c.owner]++;
@@ -326,21 +573,9 @@ namespace HexQuest
                 sb.Append(rank++).Append(".  ").Append(Tag(p.player_id)).Append(p.name).Append("</color>   ")
                   .Append(p.score).Append(" pts\n      ").Append(owned[p.player_id]).Append(" hexes, ")
                   .Append(p.resources).Append(" coins, gather Lv ").Append(p.gather_level).Append("\n");
-            sb.Append("\nScore: 10 per hex + 1 per coin.");
+            var R = state.rules ?? new RulesInfo();
+            sb.Append("\nScore: ").Append(R.points_per_cell).Append(" per hex + ").Append(R.points_per_resource).Append(" per coin.");
             hud.ShowInfo("Scoreboard", sb.ToString());
-        }
-
-        void ShowSeats()
-        {
-            if (state == null) return;
-            if (hud.InfoVisible && infoKind == "seats") { hud.HideInfo(); return; }
-            infoKind = "seats";
-            var sb = new StringBuilder();
-            foreach (var p in state.players)
-                sb.Append(Tag(p.player_id)).Append(p.name).Append("</color>\n      ")
-                  .Append(p.seat_type == SeatType.Human ? "Human" : "AI").Append("  -  ").Append(p.controller_id)
-                  .Append(p.active ? "" : "  (left the quest)").Append("\n");
-            hud.ShowInfo("Seats", sb.ToString());
         }
     }
 }

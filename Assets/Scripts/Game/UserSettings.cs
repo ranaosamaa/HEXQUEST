@@ -49,6 +49,32 @@ namespace HexQuest
         public static string ServerUrl { get { return GetS("server", "ws://127.0.0.1:8765/ws"); } set { Set("server", value.Trim()); Raise(); } }
         public static bool UseMock     { get { return GetI("mock", 0) == 1; } set { Set("mock", value ? 1 : 0); Raise(); } }
 
+        // Pseudonymous identity (proposal 11.3): a random id created once, plus a display name. Nothing personal.
+        public static string ClientId
+        {
+            get
+            {
+                var id = GetS("client_id", "");
+                if (string.IsNullOrEmpty(id)) { id = Guid.NewGuid().ToString("N"); Set("client_id", id); Save(); }
+                return id;
+            }
+        }
+        public static string DisplayName
+        {
+            get { return GetS("display_name", "Hero"); }
+            set { var v = (value ?? "").Trim(); Set("display_name", v.Length > 24 ? v.Substring(0, 24) : v); Raise(); }
+        }
+
+        // Last match + seat token, so "Resume last quest" can rejoin after the game was closed.
+        public static string LastMatchId { get { return GetS("last_match", ""); } }
+        public static string LastToken { get { return GetS("last_token", ""); } }
+        public static void RememberMatch(string matchId, string token)
+        {
+            if (string.IsNullOrEmpty(matchId) || string.IsNullOrEmpty(token)) return;
+            Set("last_match", matchId); Set("last_token", token); Save();
+        }
+        public static void ForgetMatch() { Set("last_match", ""); Set("last_token", ""); Save(); }
+
         static void Raise() { if (Changed != null) Changed(); }
         public static void Save() { PlayerPrefs.Save(); }
 
@@ -58,12 +84,15 @@ namespace HexQuest
         {
             var cfg = new MatchConfig();
             cfg.player_count = Mathf.Clamp(GetI("lobby_players", 3), 2, 6);
-            cfg.board_radius = GetI("lobby_radius", 4) >= 5 ? 5 : 4;
+            cfg.board_radius = Mathf.Clamp(GetI("lobby_radius", 5), 5, 7);     // 91 / 127 / 169 hexes
             cfg.rounds = GetI("lobby_rounds", 40);
             cfg.map_seed = GetI("lobby_seed", 12345);
             var csv = GetS("lobby_agents", "planner,greedy,random,greedy,random");
             cfg.agents = new List<string>(csv.Split(','));
             while (cfg.agents.Count < 5) cfg.agents.Add("greedy");
+            cfg.human_turn_seconds = GetF("lobby_timer", 60f);
+            cfg.disconnect_policy = GetS("lobby_policy", "autopilot");
+            cfg.assistance = GetI("lobby_assist", 0) == 1;
             return cfg;
         }
 
@@ -74,6 +103,9 @@ namespace HexQuest
             Set("lobby_rounds", cfg.rounds);
             Set("lobby_seed", cfg.map_seed);
             Set("lobby_agents", string.Join(",", cfg.agents.ToArray()));
+            Set("lobby_timer", cfg.human_turn_seconds);
+            Set("lobby_policy", cfg.disconnect_policy);
+            Set("lobby_assist", cfg.assistance ? 1 : 0);
             Save();
         }
 

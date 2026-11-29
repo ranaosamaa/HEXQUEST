@@ -28,7 +28,21 @@ def head_to_head(weights: Sequence[float], opponent: Callable[[int], Agent], gam
         margins.append(rec.scores[seat] - max(s for i, s in enumerate(rec.scores) if i != seat))
     lo, hi = wilson(wins, games)
     m, h = mean_ci(margins)
-    return {"games": games, "win_rate": wins / games, "ci": (lo, hi), "margin": m, "margin_ci": h}
+    return {"games": games, "win_rate": wins / games, "ci": (lo, hi), "margin": m, "margin_ci": h,
+            "margins": margins}
+
+
+def paired_improvement(new_weights: Sequence[float], old_weights: Sequence[float], opponent: Callable[[int], Agent],
+                       games: int, n_players: int = 2, cfg: RulesConfig = None, seed0: int = EVAL_SEED_BASE) -> dict:
+    """Is `new` better than `old`? Both play the SAME held-out seeds and seats against the same opponent;
+    the per-game margin differences give a paired 95% CI (map and dice luck cancel)."""
+    a = head_to_head(new_weights, opponent, games, n_players, cfg, seed0)
+    b = head_to_head(old_weights, opponent, games, n_players, cfg, seed0)
+    diffs = [x - y for x, y in zip(a["margins"], b["margins"])]
+    d, h = mean_ci(diffs)
+    return {"new": {k: v for k, v in a.items() if k != "margins"}, "old": {k: v for k, v in b.items() if k != "margins"},
+            "margin_gain": d, "margin_gain_ci": h, "win_rate_gain": a["win_rate"] - b["win_rate"],
+            "significant": d - h > 0}
 
 
 def main():

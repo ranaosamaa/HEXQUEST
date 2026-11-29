@@ -1,0 +1,35 @@
+{
+ "format": 1,
+ "feature_names": [
+  "cell_share",
+  "cell_lead",
+  "resources",
+  "score_margin",
+  "income_here",
+  "owned_deposit",
+  "garrison",
+  "exposed",
+  "attack_options",
+  "expandable",
+  "upgrade_early",
+  "late_resources"
+ ],
+ "weights": [
+  1.6513587109174732,
+  2.115309306129197,
+  0.7845186594117934,
+  10.0,
+  0.3880869294522465,
+  -0.4549049274017886,
+  2.1650914267183654,
+  -2.054592924011046,
+  1.4987067754778827,
+  -1.6536401026284469,
+  1.305805782805443,
+  -0.44673249304245527
+ ],
+ "model_id": "0634a2ea",
+ "meta": {
+  "games_trained": 3000
+ }
+}

@@ -16,7 +16,7 @@ namespace HexQuest
         static readonly string[] Bodies =
         {
             "Rule the map.\n\nAfter the final round the hero with the highest score wins.\n\n" +
-            "Every hex you hold is worth 10 points. Every coin you keep is worth 1.\n\n" +
+            "Every hex you hold is worth 20 points. Every coin you keep is worth 1.\n\n" +
             "Ties go to the hero holding more land.",
 
             "Each round, every hero acts once, in seat order.\n\n" +

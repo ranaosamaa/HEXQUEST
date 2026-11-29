@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from ..engine import apply_action, legal_actions
 from .base import Agent
-from .common import expected_value, fast_policy
+from .common import expected_value, fast_policy, top_candidates
 from .model_io import resolve_model
 from .features import DEFAULT_WEIGHTS, FEATURE_NAMES, evaluate
 
@@ -68,7 +68,8 @@ class PlannerAgent(Agent):
 
         best = max(cands, key=lambda a: totals[a] / counts[a])
         self.last_trace = {
-            "n_legal": len(legal), "candidates": len(cands), "rollouts": done_rollouts,
+            "n_legal": len(legal), "shortlist": len(cands), "rollouts": done_rollouts,
             "horizon_plies": plies, "best_value": round(totals[best] / counts[best], 4),
+            "candidates": top_candidates(cands, [totals[a] / counts[a] for a in cands]),
         }
         return best

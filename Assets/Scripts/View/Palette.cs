@@ -20,7 +20,8 @@ namespace HexQuest
 
         public static readonly Color[] Players =
         {
-            C("#4A86E8"), C("#E0524A"), C("#F2B63C"), C("#3FBF7A"), C("#A468E8"), C("#35C2C9"),
+            // saturated and far apart in hue, so territory reads at a glance on grass, sand and rock
+            C("#1F6BFF"), C("#FF2E2E"), C("#FFC400"), C("#16C24F"), C("#B03CFF"), C("#00D2D2"),
         };
         public static readonly string[] PlayerNames = { "Azure", "Crimson", "Amber", "Emerald", "Violet", "Teal" };
 

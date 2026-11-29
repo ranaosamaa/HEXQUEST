@@ -13,7 +13,7 @@ namespace HexQuest
         UiCycler resCycler, qualityCycler;
         UiToggle fullscreen, vsync, offline;
         Text qualityNote, uiScaleText;
-        InputField serverInput;
+        InputField serverInput, nameInput;
         UiSlider master, music, sfx, uiScale;
 
         protected override void OnBuild(RectTransform root)
@@ -39,6 +39,12 @@ namespace HexQuest
                 v => { UserSettings.UiScale = Mathf.Lerp(0.8f, 1.3f, v); uiScaleText.text = Mathf.RoundToInt(UserSettings.UiScale * 100f) + "%"; });
             uiScaleText = UIKit.AddText(panel, "", 28, Palette.Gold, TextAnchor.MiddleRight, false);
             uiScaleText.rectTransform.Place(UIKit.TL, UIKit.TL, new Vector2(600f, -480f), new Vector2(120f, 40f));
+
+            Label(panel, "Your name", 70f, -574f);
+            nameInput = UIKit.TextInput(panel, "Name", UserSettings.DisplayName, "Hero", new Vector2(400f, 56f));
+            ((RectTransform)nameInput.transform).Place(UIKit.TL, UIKit.TL, new Vector2(360f, -568f), new Vector2(400f, 56f));
+            nameInput.characterLimit = 24;
+            nameInput.onEndEdit.AddListener(v => { if (!string.IsNullOrEmpty(v)) UserSettings.DisplayName = v; });
 
             // ---- right column: display + graphics
             Header(panel, "Display", 800f, -150f);
@@ -121,6 +127,7 @@ namespace HexQuest
             qualityCycler.SetIndex(UserSettings.Quality, false);
             qualityNote.text = UserSettings.QualityNotes[UserSettings.Quality];
             serverInput.text = UserSettings.ServerUrl;
+            nameInput.text = UserSettings.DisplayName;
             uiScaleText.text = Mathf.RoundToInt(UserSettings.UiScale * 100f) + "%";
         }
 

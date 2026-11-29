@@ -127,8 +127,7 @@ def test_head_to_head_is_paired_and_reports_ci():
 # ------------------------------------------------------------------ server integration
 
 def test_server_can_seat_the_learner():
-    client = TestClient(create_app(agent_delay=0))
-    with client.websocket_connect("/ws") as ws:
+    with TestClient(create_app(agent_delay=0, db=":memory:")) as client, client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "START", "player_count": 2, "rounds": 3, "map_seed": 1, "agents": ["learner"]})
         while True:
             m = ws.receive_json()

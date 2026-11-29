@@ -16,17 +16,24 @@ namespace HexQuest
         public Action<Action<bool, string>> CheckServer;     // set by AppFlow
 
         // Agent catalogue: server spec -> fantasy name + blurb
-        static readonly string[] Specs = { "random", "greedy", "planner", "learner" };
-        static readonly string[] Names = { "Wanderer", "Warlord", "Strategist", "Oracle" };
-        static readonly string[] Stars = { "Easy", "Normal", "Hard", "Learned" };
+        static readonly string[] Specs = { "random", "greedy", "planner", "adaptive", "learner", "human" };
+        static readonly string[] Names = { "Wanderer", "Warlord", "Strategist", "Tactician", "Oracle", "Friend" };
+        static readonly string[] Stars = { "Easy", "Normal", "Hard", "Adaptive", "Learned", "Human" };
         static readonly string[] Blurbs =
         {
             "Wanderer - walks and grabs at random. A gentle first opponent.",
             "Warlord - always takes the best immediate gain. Greedy but fast.",
             "Strategist - simulates many futures and plays for the final score. A real challenge.",
+            "Tactician - watches how each rival plays and shifts its priorities during the match.",
             "Oracle - a mind trained by self-play, with learned judgement of the map.",
+            "Friend - an open seat for another player, who joins with the match code (main menu > Join).",
         };
-        static readonly string[] BoardOptions = { "Small  (61 hexes)", "Large  (91 hexes)" };
+        static readonly string[] TimerOptions = { "No limit", "30 seconds", "60 seconds", "120 seconds" };
+        static readonly float[] TimerValues = { 0f, 30f, 60f, 120f };
+        static readonly string[] PolicyOptions = { "Autopilot plays", "Pass my turns" };
+        static readonly string[] PolicyValues = { "autopilot", "pass" };
+        static readonly string[] AdvisorOptions = { "Off", "On (marked assisted)" };
+        static readonly string[] BoardOptions = { "Medium  (91 hexes)", "Large  (127 hexes)", "Huge  (169 hexes)" };
         static readonly string[] RoundOptions = { "20 rounds", "30 rounds", "40 rounds", "60 rounds" };
         static readonly int[] RoundValues = { 20, 30, 40, 60 };
 
@@ -44,7 +51,7 @@ namespace HexQuest
         UiButton addButton, startButton;
         Text blurb, seedText, statusText, offlineNote;
         Image statusDot;
-        UiCycler boardCycler, roundCycler;
+        UiCycler boardCycler, roundCycler, timerCycler, policyCycler, advisorCycler;
         RectTransform seatPanel;
 
         protected override void OnBuild(RectTransform root)
@@ -178,30 +185,36 @@ namespace HexQuest
             head.rectTransform.Place(UIKit.TL, UIKit.TL, new Vector2(52f, -30f), new Vector2(500f, 60f));
 
             Row(panel, "Board", -120f);
-            boardCycler = UIKit.Cycler(panel, "Board", BoardOptions, 0, idx => cfg.board_radius = idx == 0 ? 4 : 5, new Vector2(380f, 64f));
+            boardCycler = UIKit.Cycler(panel, "Board", BoardOptions, 0, idx => cfg.board_radius = 5 + idx, new Vector2(380f, 64f));
             ((RectTransform)boardCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -108f), new Vector2(380f, 64f));
 
-            Row(panel, "Length", -214f);
+            Row(panel, "Length", -204f);
             roundCycler = UIKit.Cycler(panel, "Rounds", RoundOptions, 2, idx => cfg.rounds = RoundValues[idx], new Vector2(380f, 64f));
-            ((RectTransform)roundCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -202f), new Vector2(380f, 64f));
+            ((RectTransform)roundCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -192f), new Vector2(380f, 64f));
 
-            Row(panel, "Map seed", -308f);
+            Row(panel, "Map seed", -288f);
             seedText = UIKit.AddText(panel, "", 38, Palette.Cream, TextAnchor.MiddleCenter, false).Shadow();
-            seedText.rectTransform.Place(UIKit.TR, UIKit.TR, new Vector2(-150f, -296f), new Vector2(230f, 64f));
+            seedText.rectTransform.Place(UIKit.TR, UIKit.TR, new Vector2(-150f, -276f), new Vector2(230f, 64f));
             var dice = UIKit.RoundButton(panel, "Dice", "dice", () => { cfg.map_seed = UnityEngine.Random.Range(1, 99999); RefreshSeed(); }, 76f, new Color(0, 0, 0, 0));
-            ((RectTransform)dice.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-48f, -290f), new Vector2(76f, 76f));
+            ((RectTransform)dice.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-48f, -270f), new Vector2(76f, 76f));
             dice.Tip = "Roll a new map";
 
-            UIKit.Divider(panel, 560f, UIKit.TC, new Vector2(0f, -420f));
+            Row(panel, "Turn timer", -372f);
+            timerCycler = UIKit.Cycler(panel, "Timer", TimerOptions, 2, idx => cfg.human_turn_seconds = TimerValues[idx], new Vector2(380f, 64f));
+            ((RectTransform)timerCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -360f), new Vector2(380f, 64f));
 
-            var rules = UIKit.AddText(panel,
-                "Each round every hero acts once. Claim land, gather gold, upgrade, and fight over the border. " +
-                "When the last round ends, the highest score wins: 10 per hex plus 1 per coin.",
-                27, Palette.Cream, TextAnchor.UpperLeft, false).Shadow(1.5f);
-            rules.rectTransform.Place(UIKit.TL, UIKit.TL, new Vector2(52f, -450f), new Vector2(590f, 170f));
+            Row(panel, "If I drop", -456f);
+            policyCycler = UIKit.Cycler(panel, "Policy", PolicyOptions, 0, idx => cfg.disconnect_policy = PolicyValues[idx], new Vector2(380f, 64f));
+            ((RectTransform)policyCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -444f), new Vector2(380f, 64f));
+
+            Row(panel, "Advisor", -540f);
+            advisorCycler = UIKit.Cycler(panel, "Advisor", AdvisorOptions, 0, idx => cfg.assistance = idx == 1, new Vector2(380f, 64f));
+            ((RectTransform)advisorCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -528f), new Vector2(380f, 64f));
+
+            UIKit.Divider(panel, 560f, UIKit.TC, new Vector2(0f, -618f));
 
             offlineNote = UIKit.AddText(panel, "", 24, Palette.Gold, TextAnchor.UpperLeft, false).Shadow(1.5f);
-            offlineNote.rectTransform.Place(UIKit.BL, UIKit.BL, new Vector2(52f, 24f), new Vector2(590f, 80f));
+            offlineNote.rectTransform.Place(UIKit.BL, UIKit.BL, new Vector2(52f, 14f), new Vector2(590f, 70f));
         }
 
         void Row(Transform parent, string label, float y)
@@ -217,14 +230,18 @@ namespace HexQuest
         protected override void OnOpen()
         {
             cfg = UserSettings.LoadMatchConfig();
-            boardCycler.SetIndex(cfg.board_radius >= 5 ? 1 : 0, false);
+            boardCycler.SetIndex(Mathf.Clamp(cfg.board_radius - 5, 0, 2), false);
             int ri = Array.IndexOf(RoundValues, cfg.rounds);
             roundCycler.SetIndex(ri < 0 ? 2 : ri, false);
+            int ti = Array.IndexOf(TimerValues, cfg.human_turn_seconds);
+            timerCycler.SetIndex(ti < 0 ? 2 : ti, false);
+            policyCycler.SetIndex(cfg.disconnect_policy == "pass" ? 1 : 0, false);
+            advisorCycler.SetIndex(cfg.assistance ? 1 : 0, false);
             RefreshSeed();
             RefreshSeats();
             blurb.text = Blurbs[2];
             offlineNote.text = UserSettings.UseMock
-                ? "Offline practice mode: opponents are simple built-in wanderers and the chosen types are ignored. Change this in Settings."
+                ? "Offline practice: built-in wanderers only; agent types, timers, friends and the advisor need the server. Change in Settings."
                 : "";
             TestServer();
         }

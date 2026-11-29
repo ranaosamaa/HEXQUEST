@@ -27,7 +27,8 @@ namespace HexQuest
         };
 
         public event Action<ActionType> ActionClicked;
-        public event Action PassClicked, CancelClicked, FocusClicked, StatsClicked, SeatsClicked, MenuClicked;
+        public event Action PassClicked, CancelClicked, FocusClicked, StatsClicked, SeatsClicked, MenuClicked, InspectorClicked;
+        public event Action<int, string> SeatActionClicked;      // seat, "takeover" | "handback" | "spectate"
 
         sealed class Card
         {
@@ -44,8 +45,11 @@ namespace HexQuest
         readonly List<Image> turnRims = new List<Image>();
         readonly List<string> feed = new List<string>();
 
-        RectTransform root, turnRow, infoPanel, progressFill;
+        RectTransform root, turnRow, infoPanel, progressFill, actionBar, seatPanel, seatRows, connBanner;
         Text nameText, subText, coinText, landText, roundText, bannerText, tipText, feedText, infoTitle, infoBody;
+        Text timerText, hintText, connText, seatTitle, seatFooter;
+        Image connBack;
+        GameObject passGo, cancelGo;
         Image portraitFace;
         UiButton passButton, cancelButton;
         CanvasGroup group;
@@ -53,6 +57,8 @@ namespace HexQuest
         float bannerPop;
 
         public bool InfoVisible { get { return infoPanel.gameObject.activeSelf; } }
+        public DiceTray Dice { get; private set; }
+        public bool SeatPanelVisible { get { return seatPanel != null && seatPanel.gameObject.activeSelf; } }
 
         // =================================================================== build
 
@@ -67,6 +73,10 @@ namespace HexQuest
             BuildCorners();
             BuildFeedAndBanner();
             BuildInfoPanel();
+            BuildSeatPanel();
+            Dice = gameObject.AddComponent<DiceTray>();
+            Dice.Build(root);
+            BuildConnectionBanner();
             root.gameObject.SetActive(false);
         }
 
@@ -132,6 +142,7 @@ namespace HexQuest
         void BuildActionBar()
         {
             var bar = UIKit.Panel(root, "ActionBar");
+            actionBar = bar;
             bar.Place(UIKit.BC, UIKit.BC, new Vector2(-40f, 16f), new Vector2(846f, 180f));
             float[] xs = { 28f, 150f, 272f, 394f, 566f, 688f };
             for (int i = 0; i < CardOrder.Length; i++)
@@ -185,11 +196,13 @@ namespace HexQuest
             ((RectTransform)passButton.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-26f, 26f), new Vector2(200f, 200f));
             passButton.Tip = "End your turn without acting (Space).";
             WireTip(passButton);
+            passGo = passButton.gameObject;
 
             cancelButton = UIKit.RoundButton(root, "Cancel", "cancel", () => { if (CancelClicked != null) CancelClicked(); }, 96f, empty);
             ((RectTransform)cancelButton.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-246f, 30f), new Vector2(96f, 96f));
             cancelButton.Tip = "Cancel the selected action (Esc).";
             WireTip(cancelButton);
+            cancelGo = cancelButton.gameObject;
 
             var focus = UIKit.RoundButton(root, "Focus", "focus", () => { if (FocusClicked != null) FocusClicked(); }, 92f, empty);
             ((RectTransform)focus.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-30f, 250f), new Vector2(92f, 92f));
@@ -198,8 +211,13 @@ namespace HexQuest
 
             var seats = UIKit.RoundButton(root, "Seats", "seats", () => { if (SeatsClicked != null) SeatsClicked(); }, 92f, empty);
             ((RectTransform)seats.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-30f, 352f), new Vector2(92f, 92f));
-            seats.Tip = "Who controls each seat.";
+            seats.Tip = "Who controls each seat - take over or hand back a hero.";
             WireTip(seats);
+
+            var inspector = UIKit.RoundButton(root, "Inspector", "book", () => { if (InspectorClicked != null) InspectorClicked(); }, 92f, empty);
+            ((RectTransform)inspector.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-30f, 454f), new Vector2(92f, 92f));
+            inspector.Tip = "Agent inspector: what each AI considered, its latency and the Learner's training curve.";
+            WireTip(inspector);
         }
 
         void BuildFeedAndBanner()
@@ -212,6 +230,40 @@ namespace HexQuest
 
             tipText = UIKit.AddText(root, "", 26, Palette.Gold, TextAnchor.MiddleCenter, false).Shadow();
             tipText.rectTransform.Place(UIKit.BC, UIKit.BC, new Vector2(-40f, 204f), new Vector2(1000f, 40f));
+
+            hintText = UIKit.AddText(root, "", 28, Palette.Good, TextAnchor.MiddleCenter, false).Shadow();
+            hintText.rectTransform.Place(UIKit.TC, UIKit.TC, new Vector2(0f, -250f), new Vector2(1200f, 40f));
+
+            timerText = UIKit.AddText(root, "", 44, Palette.Cream, TextAnchor.MiddleLeft, true).Shadow(2.5f);
+            timerText.rectTransform.Place(UIKit.TC, UIKit.TC, new Vector2(330f, -120f), new Vector2(160f, 56f));
+        }
+
+        void BuildConnectionBanner()
+        {
+            connBanner = UIKit.NewRect("ConnectionBanner", root);
+            connBanner.anchorMin = new Vector2(0f, 1f);
+            connBanner.anchorMax = new Vector2(1f, 1f);
+            connBanner.pivot = new Vector2(0.5f, 1f);
+            connBanner.anchoredPosition = Vector2.zero;
+            connBanner.sizeDelta = new Vector2(0f, 54f);
+            connBack = connBanner.gameObject.AddComponent<Image>();
+            connBack.raycastTarget = false;
+            connText = UIKit.AddText(connBanner, "", 30, Color.white, TextAnchor.MiddleCenter, false).Shadow(2f);
+            connBanner.gameObject.SetActive(false);
+        }
+
+        void BuildSeatPanel()
+        {
+            seatPanel = UIKit.Panel(root, "SeatPanel");
+            seatPanel.Place(UIKit.MR, UIKit.MR, new Vector2(-150f, 30f), new Vector2(820f, 720f));
+            seatTitle = UIKit.AddText(seatPanel, "Seats", 44, Palette.Gold, TextAnchor.MiddleCenter, true).Shadow(2f);
+            seatTitle.rectTransform.Place(UIKit.TC, UIKit.TC, new Vector2(0f, -30f), new Vector2(760f, 60f));
+            seatRows = UIKit.NewRect("Rows", seatPanel).Place(UIKit.TC, UIKit.TC, new Vector2(0f, -100f), new Vector2(760f, 500f));
+            seatFooter = UIKit.AddText(seatPanel, "", 22, Palette.Dim, TextAnchor.UpperLeft, false).Shadow(1.5f);
+            seatFooter.rectTransform.Place(UIKit.BL, UIKit.BL, new Vector2(34f, 96f), new Vector2(560f, 92f));
+            var close = UIKit.Button(seatPanel, "Close", "Close", HideSeatPanel, false, 26);
+            ((RectTransform)close.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-30f, 26f), new Vector2(200f, 64f));
+            seatPanel.gameObject.SetActive(false);
         }
 
         void BuildInfoPanel()
@@ -243,6 +295,78 @@ namespace HexQuest
 
         public void HideInfo() { infoPanel.gameObject.SetActive(false); }
 
+        public void SetHint(string text) { if (hintText != null) hintText.text = text ?? ""; }
+
+        public void SetTimer(string text, bool urgent)
+        {
+            if (timerText == null) return;
+            timerText.text = text;
+            timerText.color = urgent ? Palette.Danger : Palette.Cream;
+        }
+
+        public void SetConnectionBanner(string text, Color color)
+        {
+            connBanner.gameObject.SetActive(true);
+            connBanner.SetAsLastSibling();
+            connBack.color = new Color(color.r * 0.55f, color.g * 0.25f, color.b * 0.25f, 0.92f);
+            connText.text = text;
+        }
+
+        public void HideConnectionBanner() { if (connBanner != null) connBanner.gameObject.SetActive(false); }
+
+        /// <summary>Replays and spectating show the board but no action bar.</summary>
+        public void SetReplayMode(bool replay)
+        {
+            actionBar.gameObject.SetActive(!replay);
+            passGo.SetActive(!replay);
+            cancelGo.SetActive(!replay);
+        }
+
+        public void HideSeatPanel() { if (seatPanel != null) seatPanel.gameObject.SetActive(false); }
+
+        /// <summary>Seat control panel: who controls each seat, plus Take over / Hand back where allowed.
+        /// The server decides; a refused request comes back as a feed message.</summary>
+        public void ShowSeatPanel(StateMessage s, IList<int> mine, bool isHost, bool seatControl, string matchId)
+        {
+            HideInfo();
+            seatPanel.gameObject.SetActive(true);
+            seatPanel.SetAsLastSibling();
+            foreach (Transform c in seatRows) Destroy(c.gameObject);
+            for (int i = 0; i < s.players.Count; i++)
+            {
+                var p = s.players[i];
+                bool own = mine != null && mine.Contains(i);
+                var row = UIKit.NewRect("Seat " + i, seatRows).Place(UIKit.TC, UIKit.TC, new Vector2(0f, -i * 82f), new Vector2(760f, 74f));
+                UIKit.Img(row, "ui_chip", new Color(1f, 1f, 1f, own ? 0.9f : 0.5f), false);
+                var hex = UIKit.NewRect("Hex", row).Place(UIKit.ML, UIKit.MC, new Vector2(40f, 0f), new Vector2(46f, 52f));
+                UIKit.Img(hex, "ui_hex_rim", Color.white, false);
+                UIKit.Img(UIKit.NewRect("Face", hex).Stretch(), "ui_hex_face", p.active ? Palette.ForPlayer(i) : new Color(0.3f, 0.3f, 0.3f), false);
+                var name = UIKit.AddText(row, p.name + (own ? "  (you)" : ""), 28, Palette.Cream, TextAnchor.UpperLeft, false).Shadow(1.5f);
+                name.rectTransform.StretchXY(80f, 34f, 220f, 6f);
+                string who;
+                if (!p.active) who = "left the quest";
+                else if (p.controller_type == "autopilot") who = "Human seat - autopilot playing" + (p.connected ? "" : " (disconnected)");
+                else if (p.seat_type == SeatType.Human) who = "Human" + (p.connected ? "" : " - not connected") + (p.missed_turns > 0 ? "  -  missed " + p.missed_turns : "");
+                else who = "AI  " + p.controller_id + (string.IsNullOrEmpty(p.model_version) ? "" : "  (model " + p.model_version + ")");
+                var sub = UIKit.AddText(row, who, 21, Palette.Dim, TextAnchor.LowerLeft, false);
+                sub.rectTransform.StretchXY(80f, 6f, 220f, 38f);
+
+                if (!seatControl || !p.active || s.game_over) continue;
+                string label = null, change = null;
+                if (p.seat_type == SeatType.Agent && isHost) { label = "Take over"; change = "takeover"; }
+                else if (own && p.controller_type == "autopilot") { label = "Resume"; change = "takeover"; }
+                else if (own) { label = "Hand back"; change = "handback"; }
+                else if (p.seat_type == SeatType.Human && !p.connected && isHost) { label = "Give to AI"; change = "handback"; }
+                if (label == null) continue;
+                int seat = i; string ch = change;
+                var b = UIKit.Button(row, label, label, () => { if (SeatActionClicked != null) SeatActionClicked(seat, ch); }, change == "takeover", 22);
+                ((RectTransform)b.transform).Place(UIKit.MR, UIKit.MR, new Vector2(-10f, 0f), new Vector2(200f, 58f));
+            }
+            seatTitle.text = "Seats";
+            seatFooter.text = (string.IsNullOrEmpty(matchId) ? "" : "Match code:  <color=#F5C451>" + matchId + "</color>   (friends join from the main menu)\n") +
+                              (seatControl ? "Seat changes apply between turns; the server confirms each one." : "Seat control needs the game server.");
+        }
+
         public void SetBanner(string text, bool pop = false)
         {
             bannerText.text = text;
@@ -265,14 +389,32 @@ namespace HexQuest
 
         public void ClearFeed() { feed.Clear(); feedText.text = ""; tipText.text = ""; bannerText.text = ""; }
 
-        public void Refresh(StateMessage s, int localId, ActionType? activeAction)
+        /// <summary>Why an action card is greyed out (proposal: clear reasons when an action is unavailable).</summary>
+        public static string UnavailableReason(ActionType type, StateMessage s, int seat)
         {
+            int coins = seat >= 0 && seat < s.players.Count ? s.players[seat].resources : 0;
+            var R = s.rules ?? new RulesInfo();
+            switch (type)
+            {
+                case ActionType.Move: return "Move: every neighbouring hex is blocked or occupied by a hero";
+                case ActionType.Claim: return coins < R.claim_cost ? "Claim needs " + R.claim_cost + " coins (you have " + coins + ")" : "Claim: no free neutral hex borders your land";
+                case ActionType.Reinforce: return coins < R.reinforce_cost ? "Reinforce needs " + R.reinforce_cost + " coins (you have " + coins + ")" : "Reinforce: all your hexes are full (" + R.max_garrison + ") or blocked";
+                case ActionType.Attack: return "Attack needs one of your hexes with 2+ soldiers next to an enemy hex";
+                case ActionType.Upgrade:
+                    int lv = seat >= 0 && seat < s.players.Count ? s.players[seat].gather_level : 0;
+                    return lv >= R.max_gather_level ? "Gathering is already at the maximum level" : "Upgrade needs " + R.UpgradeCost(lv) + " coins (you have " + coins + ")";
+                default: return type + " is not possible right now";
+            }
+        }
+
+        public void Refresh(StateMessage s, int localId, ActionType? activeAction, bool myTurn)
+        {
+            localId = Mathf.Clamp(localId, 0, s.players.Count - 1);
             var me = s.players[localId];
-            bool myTurn = !s.game_over && s.active_player == localId;
             var actor = s.active_player >= 0 ? s.players[s.active_player] : me;
 
             portraitFace.color = Palette.ForPlayer(actor.player_id);
-            nameText.text = s.game_over ? "Quest complete" : (s.active_player == localId ? "Your turn" : actor.name + "'s turn");
+            nameText.text = s.game_over ? "Quest complete" : (myTurn ? (s.your_seats.Count > 1 ? actor.name + " - your turn" : "Your turn") : actor.name + "'s turn");
             subText.text = "Gather Lv " + me.gather_level + "   Score " + me.score;
             roundText.text = "ROUND " + Mathf.Min(s.round, s.max_rounds) + " / " + s.max_rounds;
             float frac = Mathf.Clamp01((s.round - 1f) / Mathf.Max(1, s.max_rounds));
@@ -289,7 +431,8 @@ namespace HexQuest
                 var legal = s.legal_actions.Find(a => a.action_type == type);
                 bool available = myTurn && legal != null;
                 var card = cards[i];
-                card.button.Interactable = available;
+                card.button.Interactable = true;            // clicking a grey card explains why
+                card.button.Tip = available ? CardTips[i] : (myTurn ? UnavailableReason(type, s, localId) : CardTips[i]);
                 card.face.color = available ? card.faceColor : Color.Lerp(card.faceColor, new Color(0.3f, 0.3f, 0.36f), 0.82f);
                 card.button.Tint = (activeAction.HasValue && activeAction.Value == type) ? Palette.Lighten(Palette.Gold, 0.15f) : Color.white;
                 card.chip.SetActive(available && legal.cost > 0);

@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Install
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Unit, protocol, persistence and recovery tests
+        run: python -m pytest tests -q
+      - name: Determinism and replay smoke run (tournament saved to SQLite, every game re-verified)
+        run: |
+          python -m hexquest.tournament --agents greedy adaptive random --games 6 --events --db ci.db --report ci-report.md
+          python -m hexquest.replay --db ci.db --verify-all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-tournament-report
+          path: backend/ci-report.md
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t hexquest-server:ci backend
+      - name: Start container and run the post-deploy smoke test
+        run: |
+          docker run -d --name hq -p 8765:8765 hexquest-server:ci
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8765/health && break; sleep 1; done
+          pip install websockets
+          cd backend && python -m hexquest.ops smoke --url http://127.0.0.1:8765
+      - name: Container logs
+        if: always()
+        run: docker logs hq
+
+  # The Unity client is compiled locally (see RUNBOOK.md, "Unity build check"). Building it in CI needs a
+  # Unity licence stored as repository secrets (e.g. game-ci/unity-builder with UNITY_LICENSE); add that job
+  # once the team has a licence to spare.

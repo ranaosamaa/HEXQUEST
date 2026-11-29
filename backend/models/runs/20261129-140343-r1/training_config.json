@@ -1,0 +1,36 @@
+{
+ "games": 3000,
+ "players": [
+  2,
+  3
+ ],
+ "alpha": 0.02,
+ "alpha_end": 0.002,
+ "lam": 0.5,
+ "l2": 0.0,
+ "eps_start": 0.2,
+ "eps_end": 0.03,
+ "self_play_frac": 0.5,
+ "freeze": [
+  "score_margin"
+ ],
+ "eval_every": 250,
+ "eval_games": 100,
+ "seed": 1,
+ "out_dir": "R:\\Hagat Mohema\\26F\\DIA\\PROJECT\\HEXQUEST\\backend\\models\\runs\\20261129-140343-r1",
+ "init_path": "",
+ "clip": 10.0,
+ "rules": {},
+ "opponents": [
+  "greedy",
+  "adaptive",
+  "random",
+  "best"
+ ],
+ "opponent_weights": [
+  0.45,
+  0.15,
+  0.15,
+  0.25
+ ]
+}

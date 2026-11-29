@@ -21,6 +21,9 @@ def random_game(n, seed, cfg=None, policy_seed=0):
 def test_board_sizes():
     assert new_game(2, 0, RulesConfig(board_radius=4)).board.n == 61
     assert new_game(2, 0, RulesConfig(board_radius=5)).board.n == 91
+    assert new_game(2, 0, RulesConfig(board_radius=6)).board.n == 127
+    assert new_game(2, 0, RulesConfig(board_radius=7)).board.n == 169
+    assert RulesConfig().board_radius == 5          # the smallest offered map is the default
 
 
 def test_player_count_bounds():
@@ -129,9 +132,10 @@ def test_scoring_formula_and_tiebreak():
     s.owner = [-1] * s.board.n
     s.owner[0] = s.owner[1] = 0
     s.owner[2] = 1
-    s.resources = [0, 20]
-    assert scores(s) == [20, 30]
-    s.resources = [10, 20]                         # 30 vs 30 -> territory breaks the tie
+    ppc = s.cfg.points_per_cell
+    s.resources = [0, 2 * ppc]
+    assert scores(s) == [2 * ppc, 3 * ppc]          # points per cell + 1 per unspent resource
+    s.resources = [ppc, 2 * ppc]                    # equal scores -> territory breaks the tie
     assert winners(s) == [0]
 
 
@@ -154,3 +158,18 @@ def test_dropout_event_removes_a_seat_but_keeps_two_players():
     while not s.done:
         apply_action(s, rng.choice(legal_actions(s, s.current)))
     assert sum(s.active) == 2                      # never drops below two active players
+
+
+def test_attack_dice_faces_match_the_resolved_totals():
+    from hexquest.engine import attack_dice
+    s = new_game(2, 0)
+    p = s.current
+    src = s.leader[p]
+    nb = s.board.nbrs[src][0]
+    s.owner[nb], s.garrison[nb] = 1 - p, 3
+    s.garrison[src] = 4
+    for k in range(50):
+        c = _with_seed(s, k)
+        da, db = attack_dice(c, src, nb)
+        atk, dfn, won = apply_action(c, (ATTACK, src, nb))
+        assert (sum(da), sum(db), len(da), len(db)) == (atk, dfn, 4, 3)

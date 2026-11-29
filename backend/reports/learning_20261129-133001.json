@@ -1,0 +1,707 @@
+{
+ "runs": [
+  {
+   "run": 0,
+   "seed": 0,
+   "entry": {
+    "model_id": "c22933c2",
+    "parent_model_id": "f47c54da",
+    "algorithm": "linear value function, afterstate TD(lambda) / Monte Carlo targets, epsilon-greedy self-play",
+    "hyperparameters": {
+     "games": 3000,
+     "players": [
+      2,
+      3
+     ],
+     "alpha": 0.02,
+     "alpha_end": 0.002,
+     "lam": 0.5,
+     "l2": 0.0,
+     "eps_start": 0.2,
+     "eps_end": 0.03,
+     "self_play_frac": 0.5,
+     "freeze": [
+      "score_margin"
+     ],
+     "eval_every": 250,
+     "eval_games": 100,
+     "seed": 0,
+     "clip": 10.0,
+     "opponents": [
+      "greedy",
+      "adaptive",
+      "random",
+      "best"
+     ],
+     "opponent_weights": [
+      0.45,
+      0.15,
+      0.15,
+      0.25
+     ]
+    },
+    "training_seed": 0,
+    "code_commit": "9fd4a06",
+    "rules_version": "1.0.0",
+    "games_trained": 3000,
+    "wall_clock_s": 111.9,
+    "created": "20261129-133001",
+    "file": "runs/20261129-133001-r0/learner_best.json",
+    "file_hash": "6580cf3b323e6fc2",
+    "curve": "runs/20261129-133001-r0/training_log.csv",
+    "eval": {
+     "held_out_seed_base": 9000000,
+     "games": 400,
+     "vs_greedy": {
+      "games": 400,
+      "win_rate": 0.6575,
+      "ci": [
+       0.6096937475435954,
+       0.7023097706675051
+      ],
+      "margin": 17.6175,
+      "margin_ci": 4.6726320152189516
+     },
+     "untrained_vs_greedy": {
+      "games": 400,
+      "win_rate": 0.5,
+      "ci": [
+       0.4512336165999552,
+       0.5487663834000448
+      ],
+      "margin": -0.23,
+      "margin_ci": 4.8408996852658515
+     },
+     "margin_gain_vs_untrained": 17.85,
+     "margin_gain_ci": 1.4,
+     "significant": true,
+     "vs_random": {
+      "games": 100,
+      "win_rate": 1.0,
+      "ci": [
+       0.9630051925239981,
+       0.9999999999999999
+      ],
+      "margin": 152.36,
+      "margin_ci": 6.533542396655041
+     }
+    },
+    "status": "candidate"
+   },
+   "history": [
+    {
+     "games": 0,
+     "win_vs_greedy": 0.48,
+     "ci_lo": 0.385,
+     "ci_hi": 0.577,
+     "margin_vs_greedy": -0.3,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.0,
+     "best": true,
+     "seconds": 2
+    },
+    {
+     "games": 250,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 15.5,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.509,
+     "best": true,
+     "seconds": 13
+    },
+    {
+     "games": 500,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 16.4,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.451,
+     "best": true,
+     "seconds": 23
+    },
+    {
+     "games": 750,
+     "win_vs_greedy": 0.525,
+     "ci_lo": 0.428,
+     "ci_hi": 0.62,
+     "margin_vs_greedy": 2.9,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.421,
+     "best": false,
+     "seconds": 34
+    },
+    {
+     "games": 1000,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 16.8,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.43,
+     "best": true,
+     "seconds": 45
+    },
+    {
+     "games": 1250,
+     "win_vs_greedy": 0.53,
+     "ci_lo": 0.433,
+     "ci_hi": 0.625,
+     "margin_vs_greedy": 2.1,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.392,
+     "best": false,
+     "seconds": 56
+    },
+    {
+     "games": 1500,
+     "win_vs_greedy": 0.52,
+     "ci_lo": 0.423,
+     "ci_hi": 0.615,
+     "margin_vs_greedy": 2.1,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.363,
+     "best": false,
+     "seconds": 67
+    },
+    {
+     "games": 1750,
+     "win_vs_greedy": 0.7,
+     "ci_lo": 0.604,
+     "ci_hi": 0.781,
+     "margin_vs_greedy": 16.8,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.364,
+     "best": true,
+     "seconds": 76
+    },
+    {
+     "games": 2000,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 15.7,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.361,
+     "best": false,
+     "seconds": 84
+    },
+    {
+     "games": 2250,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 15.6,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.349,
+     "best": false,
+     "seconds": 91
+    },
+    {
+     "games": 2500,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 15.2,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.334,
+     "best": false,
+     "seconds": 98
+    },
+    {
+     "games": 2750,
+     "win_vs_greedy": 0.63,
+     "ci_lo": 0.532,
+     "ci_hi": 0.718,
+     "margin_vs_greedy": 14.4,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.349,
+     "best": false,
+     "seconds": 105
+    },
+    {
+     "games": 3000,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 15.2,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.322,
+     "best": false,
+     "seconds": 112
+    }
+   ]
+  },
+  {
+   "run": 1,
+   "seed": 1,
+   "entry": {
+    "model_id": "0858f873",
+    "parent_model_id": "f47c54da",
+    "algorithm": "linear value function, afterstate TD(lambda) / Monte Carlo targets, epsilon-greedy self-play",
+    "hyperparameters": {
+     "games": 3000,
+     "players": [
+      2,
+      3
+     ],
+     "alpha": 0.02,
+     "alpha_end": 0.002,
+     "lam": 0.5,
+     "l2": 0.0,
+     "eps_start": 0.2,
+     "eps_end": 0.03,
+     "self_play_frac": 0.5,
+     "freeze": [
+      "score_margin"
+     ],
+     "eval_every": 250,
+     "eval_games": 100,
+     "seed": 1,
+     "clip": 10.0,
+     "opponents": [
+      "greedy",
+      "adaptive",
+      "random",
+      "best"
+     ],
+     "opponent_weights": [
+      0.45,
+      0.15,
+      0.15,
+      0.25
+     ]
+    },
+    "training_seed": 1,
+    "code_commit": "9fd4a06",
+    "rules_version": "1.0.0",
+    "games_trained": 3000,
+    "wall_clock_s": 82.2,
+    "created": "20261129-133001",
+    "file": "runs/20261129-133001-r1/learner_best.json",
+    "file_hash": "414f95a3df18178a",
+    "curve": "runs/20261129-133001-r1/training_log.csv",
+    "eval": {
+     "held_out_seed_base": 9000000,
+     "games": 400,
+     "vs_greedy": {
+      "games": 400,
+      "win_rate": 0.66125,
+      "ci": [
+       0.613529838524549,
+       0.705902334882054
+      ],
+      "margin": 17.265,
+      "margin_ci": 4.6870320323506105
+     },
+     "untrained_vs_greedy": {
+      "games": 400,
+      "win_rate": 0.5,
+      "ci": [
+       0.4512336165999552,
+       0.5487663834000448
+      ],
+      "margin": -0.23,
+      "margin_ci": 4.8408996852658515
+     },
+     "margin_gain_vs_untrained": 17.5,
+     "margin_gain_ci": 1.45,
+     "significant": true,
+     "vs_random": {
+      "games": 100,
+      "win_rate": 1.0,
+      "ci": [
+       0.9630051925239981,
+       0.9999999999999999
+      ],
+      "margin": 152.34,
+      "margin_ci": 6.535068593798887
+     }
+    },
+    "status": "candidate"
+   },
+   "history": [
+    {
+     "games": 0,
+     "win_vs_greedy": 0.48,
+     "ci_lo": 0.385,
+     "ci_hi": 0.577,
+     "margin_vs_greedy": -0.3,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.0,
+     "best": true,
+     "seconds": 2
+    },
+    {
+     "games": 250,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 14.9,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.525,
+     "best": true,
+     "seconds": 9
+    },
+    {
+     "games": 500,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 17.2,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.451,
+     "best": true,
+     "seconds": 15
+    },
+    {
+     "games": 750,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 16.4,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.422,
+     "best": false,
+     "seconds": 22
+    },
+    {
+     "games": 1000,
+     "win_vs_greedy": 0.65,
+     "ci_lo": 0.553,
+     "ci_hi": 0.736,
+     "margin_vs_greedy": 16.5,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.407,
+     "best": true,
+     "seconds": 28
+    },
+    {
+     "games": 1250,
+     "win_vs_greedy": 0.66,
+     "ci_lo": 0.563,
+     "ci_hi": 0.745,
+     "margin_vs_greedy": 15.7,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.396,
+     "best": true,
+     "seconds": 35
+    },
+    {
+     "games": 1500,
+     "win_vs_greedy": 0.69,
+     "ci_lo": 0.594,
+     "ci_hi": 0.772,
+     "margin_vs_greedy": 16.3,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.376,
+     "best": true,
+     "seconds": 42
+    },
+    {
+     "games": 1750,
+     "win_vs_greedy": 0.48,
+     "ci_lo": 0.385,
+     "ci_hi": 0.577,
+     "margin_vs_greedy": 10.8,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.402,
+     "best": false,
+     "seconds": 49
+    },
+    {
+     "games": 2000,
+     "win_vs_greedy": 0.63,
+     "ci_lo": 0.532,
+     "ci_hi": 0.718,
+     "margin_vs_greedy": 13.1,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.375,
+     "best": false,
+     "seconds": 55
+    },
+    {
+     "games": 2250,
+     "win_vs_greedy": 0.65,
+     "ci_lo": 0.553,
+     "ci_hi": 0.736,
+     "margin_vs_greedy": 15.9,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.357,
+     "best": false,
+     "seconds": 62
+    },
+    {
+     "games": 2500,
+     "win_vs_greedy": 0.67,
+     "ci_lo": 0.573,
+     "ci_hi": 0.754,
+     "margin_vs_greedy": 17.6,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.311,
+     "best": false,
+     "seconds": 69
+    },
+    {
+     "games": 2750,
+     "win_vs_greedy": 0.66,
+     "ci_lo": 0.563,
+     "ci_hi": 0.745,
+     "margin_vs_greedy": 16.2,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.325,
+     "best": false,
+     "seconds": 75
+    },
+    {
+     "games": 3000,
+     "win_vs_greedy": 0.66,
+     "ci_lo": 0.563,
+     "ci_hi": 0.745,
+     "margin_vs_greedy": 16.6,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.307,
+     "best": false,
+     "seconds": 82
+    }
+   ]
+  },
+  {
+   "run": 2,
+   "seed": 2,
+   "entry": {
+    "model_id": "d99bee5f",
+    "parent_model_id": "f47c54da",
+    "algorithm": "linear value function, afterstate TD(lambda) / Monte Carlo targets, epsilon-greedy self-play",
+    "hyperparameters": {
+     "games": 3000,
+     "players": [
+      2,
+      3
+     ],
+     "alpha": 0.02,
+     "alpha_end": 0.002,
+     "lam": 0.5,
+     "l2": 0.0,
+     "eps_start": 0.2,
+     "eps_end": 0.03,
+     "self_play_frac": 0.5,
+     "freeze": [
+      "score_margin"
+     ],
+     "eval_every": 250,
+     "eval_games": 100,
+     "seed": 2,
+     "clip": 10.0,
+     "opponents": [
+      "greedy",
+      "adaptive",
+      "random",
+      "best"
+     ],
+     "opponent_weights": [
+      0.45,
+      0.15,
+      0.15,
+      0.25
+     ]
+    },
+    "training_seed": 2,
+    "code_commit": "9fd4a06",
+    "rules_version": "1.0.0",
+    "games_trained": 3000,
+    "wall_clock_s": 98.2,
+    "created": "20261129-133001",
+    "file": "runs/20261129-133001-r2/learner_best.json",
+    "file_hash": "389c55eea8c9472d",
+    "curve": "runs/20261129-133001-r2/training_log.csv",
+    "eval": {
+     "held_out_seed_base": 9000000,
+     "games": 400,
+     "vs_greedy": {
+      "games": 400,
+      "win_rate": 0.67,
+      "ci": [
+       0.6224932007707696,
+       0.7142725014253389
+      ],
+      "margin": 18.615,
+      "margin_ci": 4.600592559316908
+     },
+     "untrained_vs_greedy": {
+      "games": 400,
+      "win_rate": 0.5,
+      "ci": [
+       0.4512336165999552,
+       0.5487663834000448
+      ],
+      "margin": -0.23,
+      "margin_ci": 4.8408996852658515
+     },
+     "margin_gain_vs_untrained": 18.84,
+     "margin_gain_ci": 1.45,
+     "significant": true,
+     "vs_random": {
+      "games": 100,
+      "win_rate": 1.0,
+      "ci": [
+       0.9630051925239981,
+       0.9999999999999999
+      ],
+      "margin": 152.7,
+      "margin_ci": 6.376035524532544
+     }
+    },
+    "status": "accepted"
+   },
+   "history": [
+    {
+     "games": 0,
+     "win_vs_greedy": 0.48,
+     "ci_lo": 0.385,
+     "ci_hi": 0.577,
+     "margin_vs_greedy": -0.3,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.0,
+     "best": true,
+     "seconds": 3
+    },
+    {
+     "games": 250,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 14.8,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.549,
+     "best": true,
+     "seconds": 12
+    },
+    {
+     "games": 500,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 15.1,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.426,
+     "best": true,
+     "seconds": 19
+    },
+    {
+     "games": 750,
+     "win_vs_greedy": 0.63,
+     "ci_lo": 0.532,
+     "ci_hi": 0.718,
+     "margin_vs_greedy": 15.3,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.428,
+     "best": false,
+     "seconds": 25
+    },
+    {
+     "games": 1000,
+     "win_vs_greedy": 0.53,
+     "ci_lo": 0.433,
+     "ci_hi": 0.625,
+     "margin_vs_greedy": 2.9,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.414,
+     "best": false,
+     "seconds": 32
+    },
+    {
+     "games": 1250,
+     "win_vs_greedy": 0.68,
+     "ci_lo": 0.583,
+     "ci_hi": 0.763,
+     "margin_vs_greedy": 16.5,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.427,
+     "best": true,
+     "seconds": 39
+    },
+    {
+     "games": 1500,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 15.2,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.394,
+     "best": false,
+     "seconds": 46
+    },
+    {
+     "games": 1750,
+     "win_vs_greedy": 0.62,
+     "ci_lo": 0.522,
+     "ci_hi": 0.709,
+     "margin_vs_greedy": 13.0,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.414,
+     "best": false,
+     "seconds": 52
+    },
+    {
+     "games": 2000,
+     "win_vs_greedy": 0.64,
+     "ci_lo": 0.542,
+     "ci_hi": 0.727,
+     "margin_vs_greedy": 15.3,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.387,
+     "best": false,
+     "seconds": 61
+    },
+    {
+     "games": 2250,
+     "win_vs_greedy": 0.68,
+     "ci_lo": 0.583,
+     "ci_hi": 0.763,
+     "margin_vs_greedy": 17.2,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.36,
+     "best": true,
+     "seconds": 70
+    },
+    {
+     "games": 2500,
+     "win_vs_greedy": 0.69,
+     "ci_lo": 0.594,
+     "ci_hi": 0.772,
+     "margin_vs_greedy": 18.6,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.324,
+     "best": true,
+     "seconds": 80
+    },
+    {
+     "games": 2750,
+     "win_vs_greedy": 0.65,
+     "ci_lo": 0.553,
+     "ci_hi": 0.736,
+     "margin_vs_greedy": 15.9,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.338,
+     "best": false,
+     "seconds": 89
+    },
+    {
+     "games": 3000,
+     "win_vs_greedy": 0.65,
+     "ci_lo": 0.553,
+     "ci_hi": 0.736,
+     "margin_vs_greedy": 15.9,
+     "win_vs_random": 1.0,
+     "mean_abs_error": 0.338,
+     "best": false,
+     "seconds": 98
+    }
+   ]
+  }
+ ],
+ "promoted": true
+}

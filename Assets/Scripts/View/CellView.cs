@@ -98,10 +98,15 @@ namespace HexQuest
             tint.enabled = border.enabled = owned;
             if (owned)
             {
+                // Territory must read at a glance: tint the terrain itself, lay a strong glaze over it,
+                // colour the tile's edge (the 3D side) and draw a solid, slightly enlarged border.
                 var pc = Palette.ForPlayer(d.owner);
-                tint.color = Palette.WithAlpha(pc, 0.40f);
-                border.color = Palette.WithAlpha(Palette.Lighten(pc, 0.12f), 0.95f);
-                shieldFace.color = Palette.Lighten(pc, 0.05f);
+                ground.color = Color.Lerp(Color.white, pc, 0.35f);
+                side.color = Color.Lerp(Color.white, pc, 0.80f);
+                tint.color = Palette.WithAlpha(pc, 0.58f);
+                border.color = Palette.WithAlpha(pc, 1f);
+                border.transform.localScale = new Vector3(1.03f, 1.03f, 1f);
+                shieldFace.color = pc;
             }
 
             if (decor != null) decor.enabled = normal;
