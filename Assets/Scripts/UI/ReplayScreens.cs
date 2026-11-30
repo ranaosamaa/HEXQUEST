@@ -243,4 +243,60 @@ namespace HexQuest
             return true;
         }
     }
+
+    /// <summary>Matchmaking: choose how many seats you want; the server groups waiting players into a match
+    /// (on the least busy game server) and, if nobody else comes, fills the empty seats with computer players.</summary>
+    public class MatchmakingScreen : UiScreen
+    {
+        public Action CloseClicked;
+        public Action<MatchConfig> SearchClicked;
+        UiCycler players, fill;
+        static readonly string[] PlayerOptions = { "2 players", "3 players", "4 players", "5 players", "6 players" };
+        static readonly string[] FillOptions = { "after 10 s", "after 20 s", "after 45 s", "never (people only)" };
+        static readonly float[] FillSeconds = { 10f, 20f, 45f, 0f };
+
+        protected override void OnBuild(RectTransform root)
+        {
+            var dim = UIKit.NewRect("Dim", root).Stretch();
+            dim.gameObject.AddComponent<Image>().color = new Color(0.02f, 0.03f, 0.08f, 0.8f);
+            var panel = UIKit.Panel(root, "Panel");
+            panel.Place(UIKit.MC, UIKit.MC, Vector2.zero, new Vector2(1000f, 600f));
+            var title = UIKit.AddText(panel, "Find a Match", 56, Palette.Gold, TextAnchor.MiddleCenter, true).Shadow(3f);
+            title.rectTransform.Place(UIKit.TC, UIKit.TC, new Vector2(0f, -36f), new Vector2(800f, 80f));
+            UIKit.Divider(panel, 520f, UIKit.TC, new Vector2(0f, -120f));
+
+            Label(panel, "Match size", -170f);
+            players = UIKit.Cycler(panel, "Players", PlayerOptions, 2, i => { }, new Vector2(520f, 64f));
+            ((RectTransform)players.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-60f, -160f), new Vector2(520f, 64f));
+            Label(panel, "Computer players", -260f);
+            fill = UIKit.Cycler(panel, "Fill", FillOptions, 1, i => { }, new Vector2(520f, 64f));
+            ((RectTransform)fill.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-60f, -250f), new Vector2(520f, 64f));
+            var note = UIKit.AddText(panel, "Other players searching for the same size are seated with you. Uses the default map and rules.",
+                                     24, Palette.Dim, TextAnchor.UpperLeft, false).Shadow(1.2f);
+            note.rectTransform.Place(UIKit.TL, UIKit.TL, new Vector2(60f, -340f), new Vector2(880f, 80f));
+
+            var cancel = UIKit.Button(panel, "Cancel", "Cancel", () => { if (CloseClicked != null) CloseClicked(); }, false, 30);
+            ((RectTransform)cancel.transform).Place(UIKit.BL, UIKit.BL, new Vector2(50f, 40f), new Vector2(260f, 84f));
+            var go = UIKit.Button(panel, "Search", "Search", Search, true, 34, "play");
+            ((RectTransform)go.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-50f, 40f), new Vector2(260f, 84f));
+        }
+
+        void Label(Transform parent, string text, float y)
+        {
+            var t = UIKit.AddText(parent, text, 32, Palette.Cream, TextAnchor.MiddleLeft, true).Shadow();
+            t.rectTransform.Place(UIKit.TL, UIKit.TL, new Vector2(60f, y + 10f), new Vector2(360f, 64f));
+        }
+
+        void Search()
+        {
+            var cfg = new MatchConfig { queue = true, queue_players = players.Index + 2, queue_fill_after = FillSeconds[fill.Index] };
+            if (SearchClicked != null) SearchClicked(cfg);
+        }
+
+        public override bool OnEscape()
+        {
+            if (CloseClicked != null) CloseClicked();
+            return true;
+        }
+    }
 }

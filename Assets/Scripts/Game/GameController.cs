@@ -44,7 +44,7 @@ namespace HexQuest
         public IGameConnection Connection { get { return conn; } }
 
         public bool HasPending { get { return pending.HasValue; } }
-        bool IsMyTurn
+        public bool IsMyTurn
         {
             get
             {
@@ -172,6 +172,10 @@ namespace HexQuest
                     finishedRaised = true;
                     if (MatchFinished != null) MatchFinished(s);
                 }
+            }
+            else if (s.waiting_for_players)
+            {
+                hud.SetBanner("Waiting for the other players to connect...");
             }
             else if (myTurn)
             {
@@ -352,6 +356,9 @@ namespace HexQuest
         {
             switch (status)
             {
+                case ConnectionStatus.Searching:
+                    if (state == null) hud.SetBanner(message);
+                    break;
                 case ConnectionStatus.Reconnecting:
                     reconnecting = true;
                     hud.SetConnectionBanner(message, Palette.Danger);
@@ -551,6 +558,22 @@ namespace HexQuest
             if (!InputEnabled || !IsMyTurn || awaitingServer || hud.Dice.AwaitingRoll) return;
             var a = state.legal_actions.Find(x => x.action_type == ActionType.Pass);
             if (a != null) Submit(a);
+        }
+
+        /// <summary>Screenshot tour only: if it is this client's turn, make a sensible move by itself
+        /// (attack, claim, upgrade, gather, move, in that order of preference). Returns true if it moved.</summary>
+        public bool AutoPlayOne(System.Random rng)
+        {
+            if (!IsMyTurn || awaitingServer || state == null || hud.Dice.AwaitingRoll) return false;
+            foreach (var t in new[] { ActionType.Attack, ActionType.Claim, ActionType.Upgrade, ActionType.Gather, ActionType.Move })
+            {
+                var options = state.legal_actions.FindAll(x => x.action_type == t);
+                if (options.Count == 0) continue;
+                Submit(options[rng.Next(options.Count)]);
+                return true;
+            }
+            SubmitPass();
+            return true;
         }
 
         void Submit(LegalAction a)

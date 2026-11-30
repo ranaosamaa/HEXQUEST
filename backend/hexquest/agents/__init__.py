@@ -19,6 +19,17 @@ CATALOGUE = {
 }
 
 
+# The names players see (lobby, seats, feed, captions, inspector). Specs stay the technical names used in
+# commands, logs and the database.
+DISPLAY_NAMES = {"random": "Wanderer", "greedy": "Warlord", "planner": "Strategist", "adaptive": "Tactician",
+                 "learner": "Oracle"}
+
+
+def display_name(spec: str) -> str:
+    base = str(spec or "").partition(":")[0].strip().lower()
+    return DISPLAY_NAMES.get(base, base.title() or "Agent")
+
+
 def make_agent(spec: str, seed: int = 0) -> Agent:
     """'planner' or 'planner:rollouts=24,horizon=4' -> configured agent instance."""
     name, _, params = spec.partition(":")

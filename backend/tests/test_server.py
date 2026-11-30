@@ -12,7 +12,7 @@ from hexquest.store import MatchStore, verify_match
 STATE_KEYS = {"type", "protocol_version", "match_id", "turn_id", "round", "max_rounds", "active_player",
               "state_revision", "game_over", "cells", "players", "legal_actions", "your_seats",
               "deadline_seconds", "turn_seconds", "event_seq", "assistance", "has_suggestion", "suggestion",
-              "rules"}
+              "rules", "version", "waiting_for_players"}
 CELL_KEYS = {"coord", "owner", "garrison", "deposit", "status"}
 PLAYER_KEYS = {"player_id", "name", "seat_type", "controller_id", "controller_type", "agent_spec", "model_version",
                "connected", "missed_turns", "leader", "resources", "gather_level", "active", "score"}
@@ -111,7 +111,7 @@ def test_agents_act_between_human_turns_and_are_labelled(client):
         start(ws, agents=["planner:rollouts=4", "adaptive"])
         _, st = read_until_my_turn(ws)
         assert st["players"][1]["controller_id"].startswith("planner")
-        assert st["players"][1]["name"] == "Planner 1"
+        assert st["players"][1]["name"] == "Strategist"
         assert st["players"][2]["controller_id"].startswith("adaptive")
         pass_ = next(l for l in st["legal_actions"] if l["action_type"] == 6)
         ws.send_json(action_from(st, pass_))

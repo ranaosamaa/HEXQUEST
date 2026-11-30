@@ -2,6 +2,11 @@
 Run:  uvicorn hexquest.server.app:app --port 8765
 Unity connects to ws://127.0.0.1:8765/ws
 
+This is the single-process server: connection layer, matchmaking and game execution in one process.
+The distributed deployment (hexquest.dist: gateway + matchmaker + several game workers + Redis +
+PostgreSQL) reuses create_app() for every game worker and add_read_routes() for the gateway, and speaks
+exactly the same protocol to the client.
+
 HTTP (read-only, used by the Unity menus, the agent inspector and operations):
     GET /health                    liveness + database check (used by Docker / smoke tests)
     GET /metrics                   counters: matches, connections, actions
@@ -12,24 +17,30 @@ HTTP (read-only, used by the Unity menus, the agent inspector and operations):
     GET /matches/{id}              full record: seats, actions, events, seat changes, decisions
     GET /matches/{id}/replay       frames for the replay viewer (re-simulated, hash-checked)
 
-Environment: HEXQUEST_DB (SQLite path), HEXQUEST_AGENT_DELAY (seconds between agent moves),
-HEXQUEST_LOG_LEVEL.
+WebSocket messages: see protocol.py. QUEUE / CANCEL_QUEUE (matchmaking) are handled here by an
+in-process matchmaker; in the distributed deployment the gateway hands them to the matchmaker service.
+
+Environment: HEXQUEST_DB (SQLite path or postgresql:// URL), HEXQUEST_AGENT_DELAY (seconds between agent
+moves), HEXQUEST_LOG_LEVEL.
 """
+import asyncio
 import csv
 import json
 import logging
 import os
+import random
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Awaitable, Callable, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
-from ..agents import CATALOGUE
+from .. import matchmaking as MM
+from ..agents import CATALOGUE, display_name
 from ..agents.model_io import resolve_model
 from ..rules import RULES_VERSION
-from ..store import DEFAULT_DB, MatchStore, replay_frames
+from ..store import DEFAULT_DB, MatchStore, redact, replay_frames
 from . import protocol as P
 from .session import Conn, MatchManager
 
@@ -37,9 +48,9 @@ MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
 log = logging.getLogger("hexquest.server")
 
 
-def _json_line_logging() -> None:
+def json_line_logging() -> None:
     """Structured logs: one JSON object per line on stderr (picked up by Docker / the host)."""
-    if getattr(_json_line_logging, "done", False):
+    if getattr(json_line_logging, "done", False):
         return
 
     class Fmt(logging.Formatter):
@@ -53,7 +64,7 @@ def _json_line_logging() -> None:
     root.addHandler(h)
     root.setLevel(os.environ.get("HEXQUEST_LOG_LEVEL", "INFO"))
     root.propagate = False
-    _json_line_logging.done = True
+    json_line_logging.done = True
 
 
 def _registry() -> dict:
@@ -88,7 +99,7 @@ def _replay_payload(store: MatchStore, match_id: str) -> dict:
         i = row["seat"]
         human = row["controller_type"] == "human"
         name = names[i] if i < len(names) and names[i] else (
-            f"Hero {i + 1}" if human else f"{(row['agent_name'] or 'agent').title()} {i}")
+            f"Hero {i + 1}" if human else display_name(row["agent_name"] or "agent"))
         seats.append({"name": name, "seat_type": P.SEAT_HUMAN if human else P.SEAT_AGENT,
                       "controller_type": row["controller_type"], "controller_id": row["controller_id"],
                       "agent_spec": row["agent_name"], "model_version": row["model_version"], "connected": True})
@@ -121,35 +132,9 @@ def _replay_payload(store: MatchStore, match_id: str) -> dict:
             "final_scores": match["final_scores"], "seat_changes": len(store.seat_changes(match_id))}
 
 
-def create_app(agent_delay: float = 1.2, db: Optional[str] = None) -> FastAPI:
-    _json_line_logging()
-    store = MatchStore(db or DEFAULT_DB)
-    manager = MatchManager(store, agent_delay)
-    stats = {"connections": 0, "open_connections": 0, "started": time.time()}
-
-    @asynccontextmanager
-    async def lifespan(_app):
-        log.info("server up, db=%s", store.path)
-        yield
-        await manager.shutdown()
-        log.info("server down")
-
-    app = FastAPI(title="HexQuest server", lifespan=lifespan)
-    app.state.manager, app.state.store = manager, store
-
-    @app.get("/health")
-    async def health():
-        db_ok = store.ping()
-        return {"ok": db_ok, "rules_version": RULES_VERSION, "protocol_version": P.PROTOCOL_VERSION,
-                "db": "ok" if db_ok else "error", "uptime_s": round(time.time() - stats["started"]),
-                "matches_live": sum(1 for m in manager.matches.values() if m.status == "running")}
-
-    @app.get("/metrics")
-    async def metrics():
-        return {**manager.counters, "connections_total": stats["connections"],
-                "connections_open": stats["open_connections"],
-                "matches_in_memory": len(manager.matches),
-                "matches_live": sum(1 for m in manager.matches.values() if m.status == "running")}
+def add_read_routes(app: FastAPI, store: MatchStore) -> None:
+    """Read-only HTTP used by the Unity menus, the inspector and operations. Served by the single-process
+    server and by the gateway (which reads the shared database)."""
 
     @app.get("/agents")
     async def agents():
@@ -180,7 +165,8 @@ def create_app(agent_delay: float = 1.2, db: Optional[str] = None) -> FastAPI:
                              "player_count": m["player_count"], "map_seed": m["map_seed"],
                              "rounds": m["rounds_planned"], "started_at": m["started_at"] or 0.0,
                              "n_actions": m["n_actions"], "final_scores": m["final_scores"],
-                             "seats": [s["agent_name"] or s["controller_type"] for s in m["seats"]]}
+                             "seats": [display_name(s["agent_name"]) if s["agent_name"] else "Player"
+                                       for s in m["seats"]]}
                             for m in rows]}
 
     @app.get("/matches/{match_id}")
@@ -197,10 +183,127 @@ def create_app(agent_delay: float = 1.2, db: Optional[str] = None) -> FastAPI:
         except KeyError:
             raise HTTPException(404, "no such match")
 
+
+class LocalMatchmaker:
+    """Matchmaking inside the single-process server: tickets live in memory, matches are created on the
+    local MatchManager. (The distributed matchmaker keeps tickets in Redis and creates matches on the
+    least-loaded game worker; both use hexquest.matchmaking for the grouping policy.)"""
+
+    TICK = 0.25
+
+    def __init__(self, manager: MatchManager):
+        self.manager = manager
+        self.waiting: Dict[str, tuple] = {}         # ticket id -> (Ticket, Conn)
+        self.task: Optional[asyncio.Task] = None
+        self.counters = {"tickets": 0, "matches": 0, "cancelled": 0}
+        self.wait_times: List[float] = []
+
+    async def enqueue(self, conn: Conn, msg: dict) -> None:
+        old = getattr(conn, "ticket", None)
+        if old:
+            self.waiting.pop(old, None)
+        t = MM.Ticket.new(msg.get("players", 4), msg.get("fill_after", MM.DEFAULT_FILL_AFTER),
+                          conn.client_id, conn.display_name)
+        conn.ticket = t.ticket_id
+        self.waiting[t.ticket_id] = (t, conn)
+        self.counters["tickets"] += 1
+        await conn.push(MM.queued_message(t, self._counts()))
+        if self.task is None or self.task.done():
+            self.task = asyncio.get_running_loop().create_task(self._loop())
+
+    async def cancel(self, conn: Conn, notify: bool = True) -> None:
+        tid = getattr(conn, "ticket", None)
+        if tid and self.waiting.pop(tid, None) is not None:
+            self.counters["cancelled"] += 1
+            if notify:
+                await conn.push({"type": "QUEUE_CANCELLED", "ticket_id": tid})
+        conn.ticket = None
+
+    def _counts(self) -> Dict[int, int]:
+        return MM.queue_counts([t for t, _ in self.waiting.values()])
+
+    async def _loop(self) -> None:
+        last_status = 0.0
+        while self.waiting:
+            await asyncio.sleep(self.TICK)
+            for tid, (t, c) in list(self.waiting.items()):
+                if not c.alive:
+                    self.waiting.pop(tid, None)
+            now = time.time()
+            for group in MM.form_matches([t for t, _ in self.waiting.values()], now):
+                conns = [self.waiting.pop(t.ticket_id)[1] for t in group]
+                try:
+                    match, tokens = await self.manager.create_reserved(
+                        MM.start_for(group, random.randint(1, 10**6)), MM.humans_of(group))
+                except Exception:
+                    log.exception("matchmaking could not create a match")
+                    for t, c in zip(group, conns):
+                        await c.push(P.error_message("Matchmaking failed, please search again.", "matchmaking_failed"))
+                    continue
+                self.counters["matches"] += 1
+                for t, c, tok in zip(group, conns, tokens):
+                    self.wait_times.append(now - t.created)
+                    c.ticket = None
+                    await c.push(MM.found_message(t, match.match_id, tok["seat"], tok["token"], self.manager.worker_id))
+            if now - last_status >= 1.0:
+                last_status = now
+                counts = self._counts()
+                for t, c in list(self.waiting.values()):
+                    await c.push(MM.queued_message(t, counts, now))
+        self.wait_times = self.wait_times[-500:]
+
+
+def create_app(agent_delay: float = 1.2, db: Optional[str] = None, ownership=None, worker_id: str = "local",
+               on_startup: Optional[List[Callable[[FastAPI], Awaitable[None]]]] = None,
+               on_shutdown: Optional[List[Callable[[FastAPI], Awaitable[None]]]] = None) -> FastAPI:
+    """The game server. Used as-is for the single-process deployment, and by every game worker of the
+    distributed deployment (with `ownership` = the worker's lease manager)."""
+    json_line_logging()
+    store = MatchStore(db or DEFAULT_DB)
+    manager = MatchManager(store, agent_delay, ownership=ownership, worker_id=worker_id)
+    matchmaker = LocalMatchmaker(manager)
+    stats = {"connections": 0, "open_connections": 0, "started": time.time()}
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        log.info("server up, worker=%s db=%s", worker_id, redact(store.path))
+        for fn in on_startup or []:
+            await fn(_app)
+        yield
+        for fn in on_shutdown or []:
+            await fn(_app)
+        await manager.shutdown()
+        log.info("server down")
+
+    app = FastAPI(title="HexQuest server", lifespan=lifespan)
+    app.state.manager, app.state.store, app.state.stats = manager, store, stats
+    app.state.matchmaker = matchmaker
+
+    @app.get("/health")
+    async def health():
+        db_ok = store.ping()
+        return {"ok": db_ok, "role": "worker" if ownership is not None else "server", "worker": worker_id,
+                "rules_version": RULES_VERSION, "protocol_version": P.PROTOCOL_VERSION,
+                "db": "ok" if db_ok else "error", "db_kind": store.kind,
+                "uptime_s": round(time.time() - stats["started"]),
+                "matches_live": len(manager.live())}
+
+    @app.get("/metrics")
+    async def metrics():
+        waits = sorted(matchmaker.wait_times)
+        return {**manager.counters, "worker": worker_id, "connections_total": stats["connections"],
+                "connections_open": stats["open_connections"],
+                "matches_in_memory": len(manager.matches), "matches_live": len(manager.live()),
+                "persist_ms": manager.persist_summary(),
+                "matchmaking": {**matchmaker.counters, "waiting": len(matchmaker.waiting),
+                                "wait_p50_s": round(waits[len(waits) // 2], 2) if waits else 0.0}}
+
+    add_read_routes(app, store)
+
     @app.websocket("/ws")
     async def ws_endpoint(websocket: WebSocket):
         await websocket.accept()
-        conn = Conn(websocket.send_json)
+        conn = Conn(websocket.send_json, close=lambda code: websocket.close(code))
         stats["connections"] += 1
         stats["open_connections"] += 1
         try:
@@ -223,14 +326,20 @@ def create_app(agent_delay: float = 1.2, db: Optional[str] = None) -> FastAPI:
         finally:
             conn.alive = False
             stats["open_connections"] -= 1
+            await matchmaker.cancel(conn, notify=False)
             if conn.match is not None:
                 await conn.match.detach(conn)
 
     async def _dispatch(conn: Conn, msg: dict, kind):
-        if kind in ("START", "JOIN"):
+        if kind in ("START", "JOIN", "QUEUE"):
             conn.client_id = str(msg.get("client_id", "") or conn.client_id)[:64]
             conn.display_name = str(msg.get("display_name", "") or conn.display_name)[:32]
-        if kind == "START":
+        if kind == "QUEUE":
+            await matchmaker.enqueue(conn, msg)
+        elif kind == "CANCEL_QUEUE":
+            await matchmaker.cancel(conn)
+        elif kind == "START":
+            await matchmaker.cancel(conn, notify=False)
             old = conn.match
             if old is not None:
                 if old.is_host(conn) and old.status == "running":
@@ -238,8 +347,11 @@ def create_app(agent_delay: float = 1.2, db: Optional[str] = None) -> FastAPI:
                 await old.detach(conn)
             await manager.create(conn, msg)
         elif kind == "JOIN":
-            match = manager.get(str(msg.get("match_id", "")))
+            match, err = await manager.locate(str(msg.get("match_id", "")))
             if match is None:
+                if err == "not_owner":                 # distributed: another worker runs it (gateway retries)
+                    await conn.push(P.error_message("That match runs on another game worker.", "not_owner"))
+                    return
                 await conn.push(P.error_message("No such match (it may have finished or the code is wrong).",
                                                 "no_such_match"))
                 return
@@ -265,4 +377,10 @@ def create_app(agent_delay: float = 1.2, db: Optional[str] = None) -> FastAPI:
     return app
 
 
-app = create_app(float(os.environ.get("HEXQUEST_AGENT_DELAY", "1.2")))
+def __getattr__(name):
+    """`uvicorn hexquest.server.app:app` builds the server on first access, so importing this module
+    (the gateway reuses add_read_routes) never opens a database by itself."""
+    if name == "app":
+        globals()["app"] = create_app(float(os.environ.get("HEXQUEST_AGENT_DELAY", "1.2")))
+        return globals()["app"]
+    raise AttributeError(name)

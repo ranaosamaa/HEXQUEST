@@ -70,6 +70,20 @@ namespace HexQuest
             public int seat = -1;
         }
 
+        [Serializable]
+        class QueueRequest
+        {
+            public string type = "QUEUE";
+            public int players;
+            public float fill_after;
+            public string client_id, display_name;
+        }
+
+        [Serializable] class QueuedMessage { public string ticket_id; public int players, in_queue; public float waiting_seconds, fill_after; }
+        [Serializable] class MatchFound { public string match_id, token, worker; public int seat, players; }
+        [Serializable] class NoticeMessage { public string code, message; public float seconds; }
+        [Serializable] class Versioned { public int seq; public int version; public string type; }
+
         [Serializable] class Ping { public string type = "HEARTBEAT"; }
         [Serializable] class Sync { public string type = "SYNC"; }
 
@@ -90,6 +104,8 @@ namespace HexQuest
         CancellationTokenSource cts;
         int session;
         string matchId, token;           // written by the receive task, read when reconnecting
+        string clientIdCache, nameCache;
+        int lastVersion = -1, lastSeq;   // versioned updates: drop anything older than what we have
         DateTime lastHeard = DateTime.UtcNow;
         float heartbeatTimer;
 
@@ -102,7 +118,9 @@ namespace HexQuest
             while (inbox.TryDequeue(out _)) { }
             seats.Clear();
             IsHost = false;
+            lastVersion = -1; lastSeq = 0;
             string clientId = UserSettings.ClientId, name = UserSettings.DisplayName;
+            clientIdCache = clientId; nameCache = name;
 
             // Serialise on the main thread, before any await.
             string hello;
@@ -110,6 +128,15 @@ namespace HexQuest
             {
                 lock (tokenLock) { matchId = cfg.join_match_id; token = cfg.join_token; }
                 hello = JoinJson(cfg.join_match_id, cfg.join_token, cfg.join_seat, clientId, name);
+            }
+            else if (cfg.IsQueue)
+            {
+                lock (tokenLock) { matchId = null; token = null; }
+                hello = JsonUtility.ToJson(new QueueRequest
+                {
+                    players = Mathf.Clamp(cfg.queue_players, 2, 6), fill_after = Mathf.Max(0f, cfg.queue_fill_after),
+                    client_id = clientId, display_name = name,
+                });
             }
             else
             {
@@ -254,6 +281,13 @@ namespace HexQuest
                         var j = JsonUtility.FromJson<JoinedMessage>(json);
                         lock (tokenLock) { matchId = j.match_id; this.token = j.token; }
                     }
+                    else if (json.Contains("\"MATCH_FOUND\""))
+                    {
+                        // Matchmaking finished: take the reserved seat right away with its token.
+                        var f = JsonUtility.FromJson<MatchFound>(json);
+                        lock (tokenLock) { matchId = f.match_id; this.token = f.token; }
+                        await SendAsync(ws, JoinJson(f.match_id, f.token, -1, clientIdCache, nameCache), token, mySession);
+                    }
                     inbox.Enqueue(json);
                 }
             }
@@ -317,12 +351,41 @@ namespace HexQuest
                 case "STATE":
                 case "SNAPSHOT":
                     var st = JsonUtility.FromJson<StateMessage>(json);
+                    // Versioned updates: a SNAPSHOT (join, resync, failover) is authoritative; a STATE older
+                    // than one already applied is stale and ignored.
+                    if (type == "STATE" && st.version < lastVersion) break;
+                    lastVersion = st.version;
+                    if (type == "SNAPSHOT") lastSeq = st.version;
                     seats.Clear();
                     if (st.your_seats != null) seats.AddRange(st.your_seats);
                     if (StateReceived != null) StateReceived(st);
                     break;
                 case "RESULT":
-                    if (ResultReceived != null) ResultReceived(JsonUtility.FromJson<ResultMessage>(json));
+                    var res = JsonUtility.FromJson<ResultMessage>(json);
+                    if (res.accepted && res.actor >= 0 && res.seq > 0)
+                    {
+                        if (res.seq <= lastSeq) break;          // already contained in a snapshot
+                        lastSeq = res.seq;
+                    }
+                    if (ResultReceived != null) ResultReceived(res);
+                    break;
+                case "QUEUED":
+                    var q = JsonUtility.FromJson<QueuedMessage>(json);
+                    if (StatusChanged != null)
+                        StatusChanged(ConnectionStatus.Searching, "Searching for players: " + q.in_queue + " of " + q.players +
+                            " waiting  (" + Mathf.FloorToInt(q.waiting_seconds) + " s" +
+                            (q.fill_after > 0 ? ", computer players join after " + Mathf.RoundToInt(q.fill_after) + " s" : "") + ")");
+                    break;
+                case "MATCH_FOUND":
+                    if (StatusChanged != null) StatusChanged(ConnectionStatus.Searching, "Match found - joining...");
+                    break;
+                case "QUEUE_CANCELLED":
+                    if (StatusChanged != null) StatusChanged(ConnectionStatus.Lost, "Search cancelled");
+                    break;
+                case "NOTICE":
+                    var nt = JsonUtility.FromJson<NoticeMessage>(json);
+                    if (StatusChanged != null)
+                        StatusChanged(nt.code == "failover" ? ConnectionStatus.Reconnecting : ConnectionStatus.Connected, nt.message);
                     break;
                 case "EVENT":
                     if (EventReceived != null) EventReceived(JsonUtility.FromJson<EventMessage>(json));

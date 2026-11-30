@@ -11,6 +11,14 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:                       # the distributed deployment's database, for tests/test_postgres.py
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: hexquest, POSTGRES_PASSWORD: hexquest, POSTGRES_DB: hexquest_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U hexquest" --health-interval 2s --health-retries 30
+    env:
+      HEXQUEST_TEST_PG: postgresql://hexquest:hexquest@localhost:5432/hexquest_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,34 +30,56 @@ jobs:
             backend/requirements-dev.txt
       - name: Install
         run: pip install -r requirements.txt -r requirements-dev.txt
-      - name: Unit, protocol, persistence and recovery tests
+      - name: Unit, protocol, persistence, recovery, distributed and PostgreSQL tests
         run: python -m pytest tests -q
       - name: Determinism and replay smoke run (tournament saved to SQLite, every game re-verified)
         run: |
           python -m hexquest.tournament --agents greedy adaptive random --games 6 --events --db ci.db --report ci-report.md
           python -m hexquest.replay --db ci.db --verify-all
+      - name: Local cluster (3 workers) with a hard-killed worker
+        run: |
+          HEXQUEST_AGENT_DELAY=0 python -m hexquest.loadtest bench --workload stress --workers 1 2 --matches 8 \
+            --duration 10 --failover --procs 2 --out ci-bench
       - uses: actions/upload-artifact@v4
         with:
-          name: ci-tournament-report
-          path: backend/ci-report.md
+          name: ci-reports
+          path: |
+            backend/ci-report.md
+            backend/ci-bench/
 
   docker:
     runs-on: ubuntu-latest
     needs: backend
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - name: Build image
-        run: docker build -t hexquest-server:ci backend
-      - name: Start container and run the post-deploy smoke test
+      - name: Single-process image + post-deploy smoke test
         run: |
-          docker run -d --name hq -p 8765:8765 hexquest-server:ci
-          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8765/health && break; sleep 1; done
-          pip install websockets
-          cd backend && python -m hexquest.ops smoke --url http://127.0.0.1:8765
-      - name: Container logs
+          docker build -t hexquest-server:ci .
+          docker run -d --name hq -p 8766:8765 hexquest-server:ci
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8766/health && break; sleep 1; done
+          pip install -r requirements.txt
+          python -m hexquest.ops smoke --url http://127.0.0.1:8766
+      - name: Distributed deployment (gateway, matchmaker, 2 workers, Redis, PostgreSQL)
+        env: { HEXQUEST_AGENT_DELAY: "0.3" }
+        run: |
+          docker compose up -d --build --scale worker=2
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8765/health | grep -q '"workers":2' && break; sleep 1; done
+          curl -fs http://127.0.0.1:8765/cluster
+          python -m hexquest.ops smoke --url http://127.0.0.1:8765
+      - name: Kill a worker container mid-load; every match must continue on the other one
+        run: |
+          python -m hexquest.loadtest run --url ws://127.0.0.1:8765/ws --matches 6 --duration 30 --kill-at 8 \
+            --kill-cmd "docker kill \$(docker compose ps -q worker | head -n 1)" --require-recovery --json failover.json
+          cat failover.json
+      - name: Logs
         if: always()
-        run: docker logs hq
+        run: |
+          docker logs hq || true
+          docker compose logs --no-color | tail -n 300
 
-  # The Unity client is compiled locally (see RUNBOOK.md, "Unity build check"). Building it in CI needs a
+  # The Unity client is compiled locally (README, "Checking the Unity scripts compile"). Building it in CI needs a
   # Unity licence stored as repository secrets (e.g. game-ci/unity-builder with UNITY_LICENSE); add that job
   # once the team has a licence to spare.

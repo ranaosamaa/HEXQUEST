@@ -1,0 +1,588 @@
+{
+  "workload": "capacity",
+  "settings": {
+    "seats": [
+      "human",
+      "agent:planner",
+      "agent:greedy",
+      "agent:random"
+    ],
+    "agent_delay": 1.2,
+    "rounds": 40
+  },
+  "generated": "2026-11-29 19:50:02",
+  "duration_s": 25.0,
+  "slo_ms": 500.0,
+  "overhead_slo_ms": 1500.0,
+  "client_procs": 4,
+  "runs": [
+    {
+      "workers": 1,
+      "gateways": 1,
+      "matches": 4,
+      "duration_s": 25.0,
+      "actions": 101,
+      "throughput_aps": 4.0,
+      "latency_ms": {
+        "n": 26,
+        "p50": 1.29,
+        "p95": 127.8,
+        "p99": 128.24,
+        "mean": 11.08
+      },
+      "turn_overhead_ms": {
+        "n": 75,
+        "p50": 50.29,
+        "p95": 412.03,
+        "p99": 443.37,
+        "mean": 132.13
+      },
+      "matches_started": 4,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.1
+      ],
+      "audit": {
+        "matches_checked": 4,
+        "reproduced": 4,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 1,
+      "gateways": 1,
+      "matches": 8,
+      "duration_s": 25.0,
+      "actions": 195,
+      "throughput_aps": 7.8,
+      "latency_ms": {
+        "n": 48,
+        "p50": 1.24,
+        "p95": 115.49,
+        "p99": 139.74,
+        "mean": 9.09
+      },
+      "turn_overhead_ms": {
+        "n": 147,
+        "p50": 51.72,
+        "p95": 746.42,
+        "p99": 2068.05,
+        "mean": 205.31
+      },
+      "matches_started": 8,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.12
+      ],
+      "audit": {
+        "matches_checked": 8,
+        "reproduced": 8,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 1,
+      "gateways": 1,
+      "matches": 16,
+      "duration_s": 25.0,
+      "actions": 280,
+      "throughput_aps": 11.2,
+      "latency_ms": {
+        "n": 64,
+        "p50": 3.26,
+        "p95": 208.86,
+        "p99": 529.05,
+        "mean": 37.22
+      },
+      "turn_overhead_ms": {
+        "n": 216,
+        "p50": 259.91,
+        "p95": 2277.82,
+        "p99": 3680.4,
+        "mean": 726.38
+      },
+      "matches_started": 16,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.52
+      ],
+      "audit": {
+        "matches_checked": 16,
+        "reproduced": 16,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 1,
+      "gateways": 1,
+      "matches": 32,
+      "duration_s": 25.0,
+      "actions": 274,
+      "throughput_aps": 11.0,
+      "latency_ms": {
+        "n": 64,
+        "p50": 13.12,
+        "p95": 17.64,
+        "p99": 18.8,
+        "mean": 13.68
+      },
+      "turn_overhead_ms": {
+        "n": 209,
+        "p50": 1471.48,
+        "p95": 6546.74,
+        "p99": 8145.86,
+        "mean": 2021.59
+      },
+      "matches_started": 32,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 30,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 30,
+      "units_per_commit": [
+        1.67
+      ],
+      "audit": {
+        "matches_checked": 32,
+        "reproduced": 32,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 2,
+      "gateways": 2,
+      "matches": 4,
+      "duration_s": 25.0,
+      "actions": 103,
+      "throughput_aps": 4.1,
+      "latency_ms": {
+        "n": 26,
+        "p50": 1.21,
+        "p95": 2.43,
+        "p99": 2.78,
+        "mean": 1.49
+      },
+      "turn_overhead_ms": {
+        "n": 77,
+        "p50": 15.28,
+        "p95": 412.75,
+        "p99": 449.62,
+        "mean": 97.71
+      },
+      "matches_started": 4,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.2,
+        1.0
+      ],
+      "audit": {
+        "matches_checked": 4,
+        "reproduced": 4,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 2,
+      "gateways": 2,
+      "matches": 8,
+      "duration_s": 25.0,
+      "actions": 198,
+      "throughput_aps": 7.9,
+      "latency_ms": {
+        "n": 48,
+        "p50": 1.3,
+        "p95": 2.78,
+        "p99": 3.08,
+        "mean": 1.51
+      },
+      "turn_overhead_ms": {
+        "n": 150,
+        "p50": 18.84,
+        "p95": 470.43,
+        "p99": 539.6,
+        "mean": 128.39
+      },
+      "matches_started": 8,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.09,
+        1.09
+      ],
+      "audit": {
+        "matches_checked": 8,
+        "reproduced": 8,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 2,
+      "gateways": 2,
+      "matches": 16,
+      "duration_s": 25.0,
+      "actions": 364,
+      "throughput_aps": 14.6,
+      "latency_ms": {
+        "n": 89,
+        "p50": 1.5,
+        "p95": 383.09,
+        "p99": 457.77,
+        "mean": 52.82
+      },
+      "turn_overhead_ms": {
+        "n": 275,
+        "p50": 90.22,
+        "p95": 1024.09,
+        "p99": 2616.45,
+        "mean": 297.12
+      },
+      "matches_started": 16,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.29,
+        1.11
+      ],
+      "audit": {
+        "matches_checked": 16,
+        "reproduced": 16,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 2,
+      "gateways": 2,
+      "matches": 32,
+      "duration_s": 25.0,
+      "actions": 517,
+      "throughput_aps": 20.7,
+      "latency_ms": {
+        "n": 120,
+        "p50": 2.95,
+        "p95": 341.94,
+        "p99": 573.62,
+        "mean": 36.88
+      },
+      "turn_overhead_ms": {
+        "n": 397,
+        "p50": 357.41,
+        "p95": 3713.76,
+        "p99": 5225.68,
+        "mean": 932.21
+      },
+      "matches_started": 32,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.64,
+        1.3
+      ],
+      "audit": {
+        "matches_checked": 32,
+        "reproduced": 32,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 4,
+      "gateways": 4,
+      "matches": 4,
+      "duration_s": 25.0,
+      "actions": 100,
+      "throughput_aps": 4.0,
+      "latency_ms": {
+        "n": 24,
+        "p50": 1.3,
+        "p95": 2.9,
+        "p99": 4.08,
+        "mean": 1.61
+      },
+      "turn_overhead_ms": {
+        "n": 76,
+        "p50": 25.12,
+        "p95": 464.79,
+        "p99": 486.86,
+        "mean": 135.5
+      },
+      "matches_started": 4,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.15,
+        1.32,
+        0.0,
+        0.0
+      ],
+      "audit": {
+        "matches_checked": 4,
+        "reproduced": 4,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 4,
+      "gateways": 4,
+      "matches": 8,
+      "duration_s": 25.0,
+      "actions": 205,
+      "throughput_aps": 8.2,
+      "latency_ms": {
+        "n": 51,
+        "p50": 1.4,
+        "p95": 2.45,
+        "p99": 3.13,
+        "mean": 1.45
+      },
+      "turn_overhead_ms": {
+        "n": 154,
+        "p50": 20.02,
+        "p95": 436.04,
+        "p99": 454.59,
+        "mean": 110.98
+      },
+      "matches_started": 8,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.11,
+        1.14,
+        0.0,
+        1.0
+      ],
+      "audit": {
+        "matches_checked": 8,
+        "reproduced": 8,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 4,
+      "gateways": 4,
+      "matches": 16,
+      "duration_s": 25.0,
+      "actions": 390,
+      "throughput_aps": 15.6,
+      "latency_ms": {
+        "n": 96,
+        "p50": 1.18,
+        "p95": 204.44,
+        "p99": 257.44,
+        "mean": 24.07
+      },
+      "turn_overhead_ms": {
+        "n": 294,
+        "p50": 54.37,
+        "p95": 528.67,
+        "p99": 790.18,
+        "mean": 160.13
+      },
+      "matches_started": 16,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.11,
+        1.16,
+        1.08,
+        1.16
+      ],
+      "audit": {
+        "matches_checked": 16,
+        "reproduced": 16,
+        "seq_gaps": 0
+      }
+    },
+    {
+      "workers": 4,
+      "gateways": 4,
+      "matches": 32,
+      "duration_s": 25.0,
+      "actions": 719,
+      "throughput_aps": 28.8,
+      "latency_ms": {
+        "n": 176,
+        "p50": 1.43,
+        "p95": 386.54,
+        "p99": 565.77,
+        "mean": 56.01
+      },
+      "turn_overhead_ms": {
+        "n": 543,
+        "p50": 151.46,
+        "p95": 1137.08,
+        "p99": 2075.83,
+        "mean": 305.61
+      },
+      "matches_started": 32,
+      "matches_completed": 0,
+      "errors": {},
+      "order_violations": 0,
+      "stale_states": 0,
+      "failovers": 0,
+      "recovery_s": {
+        "n": 0,
+        "p50": 0.0,
+        "max": 0.0
+      },
+      "lost_matches": 0,
+      "units_per_commit": [
+        1.27,
+        1.19,
+        1.3,
+        1.21
+      ],
+      "audit": {
+        "matches_checked": 32,
+        "reproduced": 32,
+        "seq_gaps": 0
+      }
+    }
+  ],
+  "failover": {
+    "workers": 4,
+    "matches": 12,
+    "duration_s": 30.0,
+    "actions": 353,
+    "throughput_aps": 11.8,
+    "latency_ms": {
+      "n": 88,
+      "p50": 1.26,
+      "p95": 2.59,
+      "p99": 3.14,
+      "mean": 1.46
+    },
+    "turn_overhead_ms": {
+      "n": 264,
+      "p50": 26.63,
+      "p95": 513.94,
+      "p99": 745.5,
+      "mean": 144.62
+    },
+    "matches_started": 12,
+    "matches_completed": 0,
+    "errors": {},
+    "order_violations": 0,
+    "stale_states": 0,
+    "failovers": 1,
+    "recovery_s": {
+      "n": 1,
+      "p50": 4.6,
+      "max": 4.6
+    },
+    "lost_matches": 0,
+    "audit": {
+      "matches_checked": 12,
+      "reproduced": 12,
+      "seq_gaps": 0
+    }
+  },
+  "machine": {
+    "cpus": 16,
+    "python": "3.13.9",
+    "os": "Windows-11-10.0.26300-SP0"
+  },
+  "capacity": {
+    "1": 8,
+    "2": 16,
+    "4": 32
+  }
+}

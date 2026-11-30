@@ -30,3 +30,6 @@ venv/
 backend/data/
 backend/*.db
 backend/*.db-*
+
+# standalone game build (tools/build_app.py)
+backend/dist/

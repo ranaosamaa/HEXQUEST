@@ -23,7 +23,8 @@ namespace HexQuest
         FxManager fx;
         HudController hud;
         GameController controller;
-        CanvasScaler scaler, overlayScaler;
+        CanvasScaler scaler, overlayScaler, hudScaler, backdropScaler;
+        static readonly Vector2 DesignSize = new Vector2(1920f, 1080f);   // every screen is laid out in this area
         Image fader;
         Text toast;
         TitleBackground bg;
@@ -38,9 +39,11 @@ namespace HexQuest
         ReplayListScreen replayList;
         ReplayBarScreen replayBar;
         JoinScreen join;
+        MatchmakingScreen find;
 
         readonly List<UiScreen> overlays = new List<UiScreen>();
         MockGameServer mock;
+        LocalServerLauncher launcher;
         WebSocketGameConnection ws;
         ReplayConnection replayConn;
         ReplayPayload lastReplay;
@@ -90,7 +93,89 @@ namespace HexQuest
             controller.InspectorRequested += OpenInspector;
             hud.MenuClicked += OpenPause;
 
+            // Standalone game: start the bundled server (when it is present and nothing is running yet).
+            launcher = gameObject.AddComponent<LocalServerLauncher>();
+            launcher.EnsureServer(UserSettings.ServerUrl);
+
             StartCoroutine(Transition(() => ShowMainMenuNow(), true));
+
+            // HexQuest.exe -screenshots <folder>: tour the screens, save a picture of each, quit (README images)
+            var args = Environment.GetCommandLineArgs();
+            int k = Array.IndexOf(args, "-screenshots");
+            if (k >= 0 && k + 1 < args.Length) StartCoroutine(ScreenshotTour(args[k + 1]));
+        }
+
+        // =============================================================== screenshot tour (documentation)
+
+        IEnumerator Shot(string dir, string name)
+        {
+            yield return new WaitForEndOfFrame();
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, name + ".png"));
+            yield return null;
+            yield return new WaitForSecondsRealtime(0.3f);
+        }
+
+        IEnumerator Wait(float seconds)
+        {
+            float end = Time.realtimeSinceStartup + seconds;
+            while (Time.realtimeSinceStartup < end) yield return null;
+        }
+
+        IEnumerator ScreenshotTour(string dir)
+        {
+            System.IO.Directory.CreateDirectory(dir);
+            UserSettings.UseMock = false;
+            Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
+            yield return Wait(3f);
+            while (launcher != null && launcher.Starting) yield return null;
+            yield return Shot(dir, "01_main_menu");
+
+            Go(() => { menu.Close(0f); lobby.Open(); bg.SetDim(0.38f); });
+            yield return Wait(5f);
+            yield return Shot(dir, "02_lobby");
+
+            Go(() => { lobby.Close(0f); menu.Open(); bg.SetDim(0f); });
+            yield return Wait(1.2f);
+            PushOverlay(find);
+            yield return Wait(1.2f);
+            yield return Shot(dir, "03_find_a_match");
+            find.Close(0f);
+
+            var cfg = new MatchConfig
+            {
+                player_count = 4, board_radius = 5, rounds = 40, map_seed = 4242, human_turn_seconds = 0f,
+                agents = new List<string> { "planner", "adaptive", "learner" }, assistance = true,
+            };
+            Go(() => BeginMatch(cfg));
+            var rng = new System.Random(7);
+            bool battle = false;
+            float until = Time.realtimeSinceStartup + 75f;
+            while (Time.realtimeSinceStartup < until)
+            {
+                controller.AutoPlayOne(rng);
+                if (!battle && hud.Dice.IsShowing && Time.realtimeSinceStartup > until - 60f)
+                {
+                    yield return Wait(1.1f);          // let the dice land
+                    yield return Shot(dir, "05_battle");
+                    battle = true;
+                }
+                yield return Wait(0.25f);
+            }
+            float give = Time.realtimeSinceStartup + 30f;          // a calm moment: our turn, captions faded
+            while (!controller.IsMyTurn && Time.realtimeSinceStartup < give) yield return null;
+            yield return Wait(2.4f);
+            yield return Shot(dir, "04_match");
+
+            OpenInspector();
+            yield return Wait(2f);
+            yield return Shot(dir, "06_agent_inspector");
+            CloseInspector();
+
+            Go(() => ShowReplayListNow());
+            yield return Wait(4f);
+            yield return Shot(dir, "07_chronicles");
+            yield return Wait(1f);
+            Application.Quit();
         }
 
         CanvasScaler NewCanvas(string canvasName, int order, out Transform root)
@@ -101,29 +186,33 @@ namespace HexQuest
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = order;
             var sc = go.GetComponent<CanvasScaler>();
+            // Expand: the whole design area is scaled to fit inside the window, whatever its size or shape,
+            // so nothing is pushed off-screen or onto its neighbours. Extra room on a wide or tall window goes
+            // to the sides (or top and bottom); elements anchored to the edges follow them.
             sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            sc.referenceResolution = new Vector2(1920f, 1080f);
-            sc.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-            sc.matchWidthOrHeight = 0.5f;
+            sc.referenceResolution = DesignSize;
+            sc.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             root = go.transform;
             return sc;
         }
 
         void BuildUi()
         {
-            Transform ui, top;
-            scaler = NewCanvas("UI", 10, out ui);
+            Transform ui, top, hudRoot, back;
+            backdropScaler = NewCanvas("UI Backdrop", 5, out back);    // title art and vignette, behind everything
+            hudScaler = NewCanvas("UI HUD", 8, out hudRoot);          // in-game HUD, under menus and dialogs
+            scaler = NewCanvas("UI", 10, out ui);                     // menus, lobby, dialogs (always fit)
             overlayScaler = NewCanvas("UI Overlay", 50, out top);
 
-            var vig = UIKit.NewRect("Vignette", ui).Stretch();
+            var vig = UIKit.NewRect("Vignette", back).Stretch();
             UIKit.Img(vig, "ui_vignette", new Color(1f, 1f, 1f, 0.8f), false);
             vignette = vig.gameObject;
             vignette.SetActive(false);
 
             bg = gameObject.AddComponent<TitleBackground>();
-            bg.Build(ui);
+            bg.Build(back);
             hud = gameObject.AddComponent<HudController>();
-            hud.Build(ui);
+            hud.Build(hudRoot);
 
             menu = Screen_<MainMenuScreen>(ui);
             lobby = Screen_<LobbyScreen>(ui);
@@ -132,6 +221,7 @@ namespace HexQuest
             howTo = Screen_<HowToScreen>(ui);
             settings = Screen_<SettingsScreen>(ui);
             join = Screen_<JoinScreen>(ui);
+            find = Screen_<MatchmakingScreen>(ui);
             inspector = Screen_<InspectorScreen>(ui);
             pause = Screen_<PauseScreen>(ui);
             gameOver = Screen_<GameOverScreen>(ui);
@@ -142,6 +232,11 @@ namespace HexQuest
             {
                 if (UserSettings.UseMock) { ShowToast("Joining a quest needs the game server - turn off offline mode in Settings."); return; }
                 PushOverlay(join);
+            };
+            menu.FindClicked = () =>
+            {
+                if (UserSettings.UseMock) { ShowToast("Matchmaking needs the game server - turn off offline mode in Settings."); return; }
+                PushOverlay(find);
             };
             menu.ReplaysClicked = () => Go(() => { menu.Close(0f); replayList.Open(); bg.SetDim(0.38f); });
             menu.HowToClicked = () => PushOverlay(howTo);
@@ -157,6 +252,8 @@ namespace HexQuest
             replayList.MatchChosen = LoadReplay;
             replayBar.ExitClicked = () => Go(() => { ShowReplayListNow(); });
 
+            find.CloseClicked = () => find.Close();
+            find.SearchClicked = cfg => { find.Close(0f); Go(() => BeginMatch(cfg)); };
             join.CloseClicked = () => join.Close();
             join.JoinClicked = cfg => { join.Close(0f); Go(() => BeginMatch(cfg)); };
 
@@ -193,7 +290,7 @@ namespace HexQuest
             gameOver.MenuClicked = () => Go(() => { ShowMainMenuNow(); });
 
             // screens remove themselves from the overlay stack when they close
-            foreach (var s in new UiScreen[] { howTo, settings, pause, gameOver, dialog, join, inspector })
+            foreach (var s in new UiScreen[] { howTo, settings, pause, gameOver, dialog, join, find, inspector })
             {
                 var captured = s;
                 s.Closed += () => overlays.Remove(captured);
@@ -217,9 +314,13 @@ namespace HexQuest
         void ApplyUiScale()
         {
             if (scaler == null) return;
-            var r = new Vector2(1920f, 1080f) / UserSettings.UiScale;
+            // 100% = the layout fills the window (as large as fits); below that everything gets smaller and the
+            // extra space goes to the game world. Larger than 100% would push the layout past the window edges.
+            var r = DesignSize / Mathf.Min(1f, UserSettings.UiScale);
             scaler.referenceResolution = r;
             overlayScaler.referenceResolution = r;
+            hudScaler.referenceResolution = r;
+            backdropScaler.referenceResolution = DesignSize;
         }
 
         // =============================================================== navigation
@@ -321,18 +422,30 @@ namespace HexQuest
 
         void BeginMatch(MatchConfig cfg)
         {
+            if (launcher != null && launcher.Starting)
+            {
+                StartCoroutine(BeginWhenServerReady(cfg));     // the bundled server is still starting
+                return;
+            }
             replayBar.Close(0f);
             replaying = false;
             controller.ReplayMode = false;
             lastConfig = cfg;
-            if (!cfg.IsJoin) UserSettings.SaveMatchConfig(cfg);
+            if (!cfg.IsJoin && !cfg.IsQueue) UserSettings.SaveMatchConfig(cfg);
             EnterWorld();
             controller.BeginMatch(PickConnection(cfg), cfg);
         }
 
+        IEnumerator BeginWhenServerReady(MatchConfig cfg)
+        {
+            ShowToast("Starting the game server...");
+            while (launcher.Starting) yield return null;
+            BeginMatch(cfg);
+        }
+
         IGameConnection PickConnection(MatchConfig cfg)
         {
-            if (UserSettings.UseMock && !cfg.IsJoin)
+            if (UserSettings.UseMock && !cfg.IsJoin && !cfg.IsQueue)
             {
                 if (mock == null) mock = new GameObject("MockGameServer").AddComponent<MockGameServer>();
                 return mock;
@@ -470,6 +583,11 @@ namespace HexQuest
 
         void Update()
         {
+            if (Input.GetKeyDown(KeyCode.F11))           // quick fullscreen switch (same as the Settings toggle)
+            {
+                UserSettings.Fullscreen = !UserSettings.Fullscreen;
+                UserSettings.ApplyDisplay();
+            }
             if (!Input.GetKeyDown(KeyCode.Escape) || busy) return;
             if (overlays.Count > 0) overlays[overlays.Count - 1].OnEscape();
             else if (playing) controller.HandleEscape();
@@ -483,6 +601,11 @@ namespace HexQuest
 
         IEnumerator CheckServerRoutine(Action<bool, string> done)
         {
+            if (launcher != null)
+            {
+                launcher.EnsureServer(UserSettings.ServerUrl);    // e.g. the address was changed back to local
+                while (launcher.Starting) yield return null;      // the bundled server is still starting up
+            }
             using (var req = UnityWebRequest.Get(HttpBase() + "/health"))
             {
                 req.timeout = 4;

@@ -1,5 +1,5 @@
 """
-Operations helpers (see RUNBOOK.md).
+Operations helpers (README, "Operations: health, backups, recovery, updates").
 
     python -m hexquest.ops backup  [--db PATH] [--out DIR] [--keep 14]   online, consistent SQLite backup
     python -m hexquest.ops restore BACKUP [--db PATH] [--force]           put a backup back (server stopped!)
@@ -16,10 +16,16 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .store import DEFAULT_DB, MatchStore, verify_match
+from .store import is_postgres, DEFAULT_DB, MatchStore, verify_match
+
+
+PG_HINT = ("{what} works on SQLite files. The database is PostgreSQL: use pg_dump / psql "
+           "(e.g. docker compose exec postgres pg_dump -U hexquest hexquest > backup.sql), see the README section on operations.")
 
 
 def backup(db: str, out_dir: str, keep: int) -> str:
+    if is_postgres(db):
+        raise SystemExit(PG_HINT.format(what="backup"))
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     dest = out / f"hexquest-{time.strftime('%Y%m%d-%H%M%S')}.db"
@@ -39,6 +45,8 @@ def integrity(db: str) -> str:
 
 
 def restore(src: str, db: str, force: bool = False) -> None:
+    if is_postgres(db):
+        raise SystemExit(PG_HINT.format(what="restore"))
     if integrity(src) != "ok":
         raise SystemExit(f"{src} failed the integrity check; not restoring it")
     target = Path(db)
@@ -56,7 +64,7 @@ def restore(src: str, db: str, force: bool = False) -> None:
 
 
 def check(db: str) -> int:
-    print(f"integrity: {integrity(db)}")
+    print(f"integrity: {'(PostgreSQL: checked by the server)' if is_postgres(db) else integrity(db)}")
     store = MatchStore(db)
     finished = store.list_matches(10**6, status="finished")
     bad = [m["id"] for m in finished if not verify_match(store, m["id"])["reproduced"]]
@@ -97,7 +105,7 @@ def smoke(url: str) -> int:
         print("SMOKE TEST PASSED")
         return 0
     except Exception as e:
-        print(f"SMOKE TEST FAILED: {e}  -> roll back (see RUNBOOK.md)")
+        print(f"SMOKE TEST FAILED: {e}  -> roll back (see the README section on operations)")
         return 1
 
 

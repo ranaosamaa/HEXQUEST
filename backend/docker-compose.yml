@@ -1,19 +1,46 @@
-# docker compose up -d --build        start (or update) the service
-# docker compose logs -f              structured JSON logs
-# docker compose exec server python -m hexquest.ops backup --out /data/backups
+# Distributed HexQuest server (distributed-systems proposal, section 5).
+#   docker compose up -d --build --scale worker=3      start (or update) the cluster
+#   docker compose logs -f gateway worker matchmaker    structured JSON logs
+#   docker compose kill worker                          failure demo (README, "Failure demonstrations")
+#   docker compose exec postgres pg_dump -U hexquest hexquest > backup.sql
+# Clients (Unity) connect to the gateway: ws://<host>:8765/ws
+x-env: &env
+  HEXQUEST_DB: postgresql://hexquest:hexquest@postgres:5432/hexquest
+  HEXQUEST_REDIS: redis://redis:6379/0
+  HEXQUEST_AGENT_DELAY: "${HEXQUEST_AGENT_DELAY:-1.2}"
+  HEXQUEST_LOG_LEVEL: INFO
+
+x-app: &app
+  build: .
+  image: hexquest-server:${HEXQUEST_TAG:-latest}
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  restart: unless-stopped
+
 services:
-  server:
-    build: .
-    image: hexquest-server:${HEXQUEST_TAG:-latest}
-    ports:
-      - "8765:8765"
-    environment:
-      HEXQUEST_DB: /data/hexquest.db
-      HEXQUEST_AGENT_DELAY: "1.2"
-      HEXQUEST_LOG_LEVEL: INFO
-    volumes:
-      - hexquest-data:/data
-    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, retries: 30 }
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: hexquest, POSTGRES_PASSWORD: hexquest, POSTGRES_DB: hexquest }
+    volumes: [hexquest-pg:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U hexquest"], interval: 2s, retries: 30 }
+  gateway:
+    <<: *app
+    command: ["python", "-m", "hexquest.cluster", "gateway", "--port", "8765"]
+    environment: { <<: *env, HEXQUEST_HEALTH_PORT: "8765" }
+    ports: ["8765:8765"]
+  matchmaker:
+    <<: *app
+    command: ["python", "-m", "hexquest.cluster", "matchmaker"]
+    environment: *env
+    healthcheck: { disable: true }
+  worker:
+    <<: *app
+    command: ["python", "-m", "hexquest.cluster", "worker", "--port", "9101"]
+    environment: { <<: *env, HEXQUEST_HEALTH_PORT: "9101" }
 
 volumes:
-  hexquest-data:
+  hexquest-pg:

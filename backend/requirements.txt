@@ -1,2 +1,6 @@
 fastapi>=0.110
 uvicorn[standard]>=0.27
+websockets>=12
+redis>=5
+psycopg[binary]>=3.1
+fakeredis>=2.26

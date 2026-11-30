@@ -97,14 +97,20 @@ namespace HexQuest
             }
 
             int n = Mathf.Clamp(config.player_count, 2, 6);
+            var used = new Dictionary<string, int>();
             for (int i = 0; i < n; i++)
             {
+                // the opponent picked in the lobby, by its lobby name (offline opponents all play the same way)
+                string spec = config.agents != null && i - 1 < config.agents.Count && i > 0 ? config.agents[i - 1] : "greedy";
+                string label = DisplayName(spec);
+                used[label] = used.TryGetValue(label, out var seen) ? seen + 1 : 1;
+                if (used[label] > 1) label += " " + used[label];
                 var dir = HexCoord.Directions[i * 6 / n];
                 var start = new HexCoord(dir.q * config.board_radius, dir.r * config.board_radius);
                 state.players.Add(new PlayerData
                 {
                     player_id = i,
-                    name = i == 0 ? "You" : "Agent " + i,
+                    name = i == 0 ? "You" : label,
                     seat_type = i == 0 ? SeatType.Human : SeatType.Agent,
                     controller_id = i == 0 ? "local-user" : "mock-agent-v0",
                     leader = start,
@@ -313,6 +319,19 @@ namespace HexQuest
             // Round-trip through JSON so the client never shares memory with the "server".
             var copy = JsonUtility.FromJson<StateMessage>(JsonUtility.ToJson(state));
             StateReceived?.Invoke(copy);
+        }
+
+        static string DisplayName(string spec)
+        {
+            switch ((spec ?? "").Split(':')[0])
+            {
+                case "random": return "Wanderer";
+                case "planner": return "Strategist";
+                case "adaptive": return "Tactician";
+                case "learner": return "Oracle";
+                case "human": return "Friend";
+                default: return "Warlord";
+            }
         }
 
         IEnumerator RunAgents()

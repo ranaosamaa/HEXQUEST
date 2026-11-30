@@ -134,4 +134,4 @@ def test_server_can_seat_the_learner():
             if m["type"] == "STATE" and m["active_player"] == 0:
                 break
         assert m["players"][1]["controller_id"].startswith("learner-")
-        assert m["players"][1]["name"] == "Learner 1"
+        assert m["players"][1]["name"] == "Oracle"

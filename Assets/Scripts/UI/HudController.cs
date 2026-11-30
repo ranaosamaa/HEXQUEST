@@ -220,14 +220,14 @@ namespace HexQuest
 
             var inspector = UIKit.RoundButton(root, "Inspector", "book", () => { if (InspectorClicked != null) InspectorClicked(); }, 92f, empty);
             ((RectTransform)inspector.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-30f, 454f), new Vector2(92f, 92f));
-            inspector.Tip = "Agent inspector: what each AI considered, its latency and the Learner's training curve.";
+            inspector.Tip = "Agent inspector: what each computer player considered, how long it thought, and how the Oracle learned.";
             WireTip(inspector);
         }
 
         void BuildFeedAndBanner()
         {
             feedText = UIKit.AddText(root, "", 24, Palette.Cream, TextAnchor.LowerLeft, false).Shadow();
-            feedText.rectTransform.Place(UIKit.BL, UIKit.BL, new Vector2(30f, 30f), new Vector2(480f, 300f));
+            feedText.rectTransform.Place(UIKit.BL, UIKit.BL, new Vector2(30f, 30f), new Vector2(430f, 300f));   // clear of the action bar
 
             bannerText = UIKit.AddText(root, "", 38, Color.white, TextAnchor.MiddleCenter, false).Shadow(2.5f);
             bannerText.rectTransform.Place(UIKit.TC, UIKit.TC, new Vector2(0f, -200f), new Vector2(1200f, 56f));

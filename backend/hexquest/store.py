@@ -1,5 +1,5 @@
 """
-Durable match records (proposal section 13) in SQLite.
+Durable match records (proposal section 13) in SQLite or PostgreSQL.
 
 Every match keeps enough to be reproduced and audited:
     matches         id, rules (version + full config), seed, player count, status, result
@@ -15,23 +15,76 @@ Every match keeps enough to be reproduced and audited:
 The engine is deterministic, so seed + rules + action list reproduce a match exactly;
 replay_frames() re-runs it and checks every logged state hash on the way.
 
-SQLite runs in WAL mode so a tournament can write from several processes. The same schema works
-on PostgreSQL with minor type changes if the team moves the records off the host's disk.
+Backends (chosen by the location string, see MatchStore):
+    a file path / ":memory:"     SQLite in WAL mode (development, tests, single host; several local
+                                 processes may share one file)
+    postgresql://user:pw@host/db PostgreSQL (the distributed deployment: every game worker, the gateway and
+                                 the matchmaker share one database, so any worker can recover any match)
+The SQL below is written once in the dialect both accept (upserts use ON CONFLICT); only the column types
+and the placeholder style are translated for PostgreSQL.
+
+The primary key (match_id, seq) of `actions` is also the last line of defence against two workers running
+the same match after a network partition: only one of them can commit a given seq, the other one gets an
+integrity error, fails closed and pauses its copy.
 """
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 from .engine import (GameState, apply_action, drop_player, new_game, state_from_dict, state_hash,
                      state_to_dict)
 from .rules import DROP, RulesConfig
 
-DEFAULT_DB = os.environ.get("HEXQUEST_DB", str(Path(__file__).resolve().parents[1] / "data" / "hexquest.db"))
+PROJECT_DB = Path(__file__).resolve().parents[1] / "data" / "hexquest.db"     # backend/data/hexquest.db
+
+
+def _default_db() -> str:
+    """Where matches are saved unless HEXQUEST_DB says otherwise. Always inside the project or the game's
+    own folder (never the user profile):
+        running from the source tree        backend/data/hexquest.db
+        bundled server (standalone game)    the project's backend/data/hexquest.db when the game folder is
+                                            inside the project (e.g. HEXQUEST/Build/HexQuest), so the game
+                                            and the development server share one match history; otherwise
+                                            <game folder>/data/hexquest.db"""
+    if os.environ.get("HEXQUEST_DB"):
+        return os.environ["HEXQUEST_DB"]
+    import sys
+    if not getattr(sys, "frozen", False):
+        return str(PROJECT_DB)
+    server_dir = Path(sys.executable).resolve().parent              # <game folder>/Server
+    for folder in server_dir.parents:
+        if (folder / "backend" / "hexquest").is_dir():               # the HEXQUEST project
+            return str(folder / "backend" / "data" / "hexquest.db")
+    return str(server_dir.parent / "data" / "hexquest.db")
+
+
+DEFAULT_DB = _default_db()
 SCHEMA_VERSION = 1
+
+
+def is_postgres(location: str) -> bool:
+    return str(location).startswith(("postgres://", "postgresql://"))
+
+
+def redact(location: str) -> str:
+    """Location without the password, for logs and /health."""
+    return re.sub(r"://([^:/@]+):[^@]*@", r"://\1:***@", str(location))
+
+
+def _pg_sql(sql: str) -> str:
+    return sql.replace("?", "%s")
+
+
+def _pg_schema(schema: str) -> List[str]:
+    ddl = (schema.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+                 .replace("INTEGER", "BIGINT").replace("REAL", "DOUBLE PRECISION"))
+    return [stmt.strip() for stmt in ddl.split(";") if stmt.strip()]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -73,39 +126,104 @@ CREATE INDEX IF NOT EXISTS idx_matches_started ON matches (started_at);
 
 
 class MatchStore:
-    """Thin, thread-safe wrapper around one SQLite file. Every write commits before returning,
+    """Thin, thread-safe wrapper around one database connection. Every write commits before returning,
     so callers can acknowledge an action only after it is durable."""
 
     def __init__(self, path: str = DEFAULT_DB):
         self.path = str(path)
+        self.kind = "postgres" if is_postgres(self.path) else "sqlite"
+        self._lock = threading.RLock()
+        self._depth = 0                       # nested units of work commit once, at the outermost level
+        self._connect()
+
+    def _connect(self) -> None:
+        if self.kind == "postgres":
+            import psycopg                          # only needed for the distributed deployment
+            from psycopg.rows import dict_row
+            self.db = psycopg.connect(self.path, autocommit=True, row_factory=dict_row, connect_timeout=10)
+            for attempt in range(5):
+                try:                                # several services may create the schema at the same moment
+                    with self.db.transaction():
+                        for stmt in _pg_schema(SCHEMA):
+                            self.db.execute(stmt)
+                        self.db.execute("INSERT INTO meta VALUES ('schema_version', %s) ON CONFLICT DO NOTHING",
+                                        (str(SCHEMA_VERSION),))
+                    break
+                except psycopg.errors.UniqueViolation:
+                    time.sleep(0.2 * (attempt + 1))
+            return
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.RLock()
         self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
         self.db.row_factory = sqlite3.Row
         if self.path != ":memory:":
             self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
-        self.db.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+        self.db.execute("INSERT INTO meta VALUES ('schema_version', ?) ON CONFLICT DO NOTHING", (str(SCHEMA_VERSION),))
         self.db.commit()
 
     # ------------------------------------------------------------------ low level
 
-    def _write(self, sql: str, args: Iterable = ()) -> None:
+    def _sql(self, sql: str) -> str:
+        return _pg_sql(sql) if self.kind == "postgres" else sql
+
+    @contextmanager
+    def _tx(self):
+        """One atomic unit of work; committed (durable) when the outermost block ends. Nesting is what
+        group commit uses: several matches' writes inside one transaction()."""
         with self._lock:
-            self.db.execute(sql, tuple(args))
-            self.db.commit()
+            if self._depth > 0:
+                self._depth += 1
+                try:
+                    yield self
+                finally:
+                    self._depth -= 1
+                return
+            self._depth = 1
+            try:
+                if self.kind == "postgres":
+                    if self.db.closed:
+                        self._connect()             # the database restarted: reconnect once
+                    with self.db.transaction():
+                        yield self
+                else:
+                    try:
+                        yield self
+                        self.db.commit()
+                    except Exception:
+                        self.db.rollback()
+                        raise
+            finally:
+                self._depth = 0
+
+    def transaction(self):
+        """Public form of _tx() for callers that batch several writes (see GroupCommitWriter)."""
+        return self._tx()
+
+    def _exec(self, sql: str, args: Iterable = ()) -> None:
+        self.db.execute(self._sql(sql), tuple(args))
+
+    def _write(self, sql: str, args: Iterable = ()) -> None:
+        with self._tx():
+            self._exec(sql, args)
+
+    def _write_many(self, statements: Sequence[Tuple[str, Iterable]]) -> None:
+        with self._tx():
+            for sql, args in statements:
+                self._exec(sql, args)
 
     def _rows(self, sql: str, args: Iterable = ()) -> List[dict]:
         with self._lock:
-            return [dict(r) for r in self.db.execute(sql, tuple(args)).fetchall()]
+            if self.kind == "postgres" and self.db.closed:
+                self._connect()
+            return [dict(r) for r in self.db.execute(self._sql(sql), tuple(args)).fetchall()]
 
     def ping(self) -> bool:
         try:
-            self._rows("SELECT 1")
+            self._rows("SELECT 1 AS one")
             return True
-        except sqlite3.Error:
+        except Exception:
             return False
 
     def close(self) -> None:
@@ -113,7 +231,10 @@ class MatchStore:
             self.db.close()
 
     def backup(self, dest: str) -> str:
-        """Consistent online copy (safe while the server is writing)."""
+        """Consistent online copy of a SQLite store (safe while the server is writing).
+        PostgreSQL is backed up with its own tools (pg_dump), see the README section on operations."""
+        if self.kind == "postgres":
+            raise NotImplementedError("PostgreSQL stores are backed up with pg_dump (see the README section on operations)")
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
         with self._lock:
             target = sqlite3.connect(dest)
@@ -126,12 +247,9 @@ class MatchStore:
 
     def touch_player(self, client_id: str, display_name: str) -> None:
         now = time.time()
-        with self._lock:
-            self.db.execute(
-                "INSERT INTO players VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET "
-                "display_name=excluded.display_name, last_seen=excluded.last_seen",
-                (client_id, display_name, now, now))
-            self.db.commit()
+        self._write("INSERT INTO players VALUES (?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET "
+                    "display_name=excluded.display_name, last_seen=excluded.last_seen",
+                    (client_id, display_name, now, now))
 
     # ------------------------------------------------------------------ match lifecycle
 
@@ -139,19 +257,18 @@ class MatchStore:
                      source: str = "server", settings: Optional[dict] = None) -> None:
         """seats: [{controller_type, controller_id, agent_name, agent_version, model_version, assistance}]"""
         cfg = state.cfg
-        with self._lock:
-            self.db.execute(
+        with self._tx():
+            self._exec(
                 "INSERT INTO matches (id, source, rules_version, rules_json, map_seed, event_seed, player_count,"
                 " rounds_planned, settings_json, status, started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (match_id, source, cfg.version, json.dumps(cfg.to_dict()), seed, seed, state.n, cfg.rounds,
                  json.dumps(settings or {}), "running", time.time()))
             for seat, info in enumerate(seats):
-                self.db.execute(
+                self._exec(
                     "INSERT INTO match_players VALUES (?,?,?,?,?,?,?,?)",
                     (match_id, seat, info.get("controller_type", "agent"), info.get("controller_id", ""),
                      info.get("agent_name", ""), info.get("agent_version", ""), info.get("model_version", ""),
                      1 if info.get("assistance") else 0))
-            self.db.commit()
         self.snapshot(match_id, 0, state)
 
     def update_seat(self, match_id: str, seat: int, info: dict) -> None:
@@ -170,16 +287,16 @@ class MatchStore:
                    trace: Optional[dict] = None) -> None:
         atype, src, dst = action
         roll_a, roll_b, won = info if info else (0, 0, False)
-        with self._lock:
-            self.db.execute(
+        with self._tx():
+            self._exec(
                 "INSERT INTO actions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (match_id, seq, turn, round_, seat, actor_type, controller_id, model_version, atype, src, dst,
                  failure, roll_a, roll_b, 1 if won else 0, s_after.steps, state_hash(s_after),
                  round(latency * 1000.0, 3), time.time()))
             if trace:
-                self.db.execute("INSERT OR REPLACE INTO agent_decisions VALUES (?,?,?,?,?)",
-                                (match_id, seq, seat, controller_id, json.dumps(trace, default=str)))
-            self.db.commit()
+                self._exec("INSERT INTO agent_decisions VALUES (?,?,?,?,?) ON CONFLICT(match_id, seq) DO UPDATE SET"
+                           " seat=excluded.seat, agent=excluded.agent, trace=excluded.trace",
+                           (match_id, seq, seat, controller_id, json.dumps(trace, default=str)))
 
     def log_rejection(self, match_id: str, turn: int, seat: int, request_id: str, reason: str, payload: dict) -> None:
         self._write("INSERT INTO rejections (match_id, turn_id, seat, request_id, reason, payload, created_at)"
@@ -198,7 +315,8 @@ class MatchStore:
                      time.time()))
 
     def snapshot(self, match_id: str, seq: int, state: GameState) -> None:
-        self._write("INSERT OR REPLACE INTO snapshots VALUES (?,?,?,?,?)",
+        self._write("INSERT INTO snapshots VALUES (?,?,?,?,?) ON CONFLICT(match_id, seq) DO UPDATE SET"
+                    " round=excluded.round, state_hash=excluded.state_hash, state=excluded.state",
                     (match_id, seq, state.round, state_hash(state), json.dumps(state_to_dict(state))))
 
     def finish_match(self, match_id: str, state: Optional[GameState], termination: str,

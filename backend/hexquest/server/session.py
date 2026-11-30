@@ -23,16 +23,27 @@ computing right now. Every request is logged with its result.
 Durability: an action is written to the database BEFORE it is broadcast. If the write fails the match
 stops (fails closed) instead of losing history. A restarted server rebuilds running matches from the
 last snapshot plus the action log the first time someone JOINs them.
+
+Distribution (hexquest.dist): in the multi-worker deployment every MatchManager runs inside one game
+worker and is given an `ownership` object. A match runs only on the worker holding its lease: creating a
+match takes the lease, restoring one (after a crash elsewhere) first has to win it, and a worker that loses
+a lease evicts the match (stops the driver without finishing the record and closes its sockets, so the
+gateway moves the players to the new owner). Without `ownership` (the single-process server) every match
+is local.
 """
 import asyncio
 import hashlib
 import logging
+import os
 import secrets
 import time
+import queue
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Awaitable, Callable, Dict, List, Optional
 
-from ..agents import make_agent
+from ..agents import display_name, make_agent
 from ..agents.greedy import GreedyAgent
 from ..engine import (apply_action, drop_player, events_for_round, new_game, observation, legal_actions,
                       scores, winners)
@@ -55,6 +66,100 @@ class PersistenceError(RuntimeError):
     pass
 
 
+class LeaseLost(RuntimeError):
+    """This worker can no longer prove it owns the match: stop before writing anything."""
+
+
+class GroupCommitWriter:
+    """The process's single database writer thread, with group commit.
+
+    Matches hand it their writes and await the result, so the event loop never blocks on the database.
+    Whatever is queued when the thread becomes free is written in ONE transaction (up to MAX_BATCH units);
+    every caller is resumed only after that commit, so persist-before-broadcast still holds for each action.
+    Batching is opportunistic: whatever is already queued goes into the commit. An optional commit window
+    (HEXQUEST_COMMIT_WINDOW_MS, default 0) makes the thread wait for more writes; measured, it lowers
+    throughput here, because every match waits for its own write before its next turn (see the DS report).
+    Under load this turns hundreds of commits per second into a few dozen, which is what lets several
+    workers share one database. If a batch fails, its units are retried one by one, so a faulty unit (for
+    example a duplicate seq from a fenced-off worker) fails alone."""
+
+    MAX_BATCH = 64
+    WINDOW_S = float(os.environ.get("HEXQUEST_COMMIT_WINDOW_MS", "0")) / 1000.0
+
+    def __init__(self, store: Optional[MatchStore]):
+        self.store = store
+        self.window = self.WINDOW_S
+        self.busy = False
+        self.q: "queue.Queue" = queue.Queue()
+        self.batches = 0
+        self.units = 0
+        self._thread = threading.Thread(target=self._run, name="hq-db-writer", daemon=True)
+        self._thread.start()
+
+    async def submit(self, calls) -> None:
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        self.q.put((calls, loop, fut))
+        await fut
+
+    @staticmethod
+    def _resolve(loop, fut, exc) -> None:
+        def done():
+            if fut.done():
+                return
+            if exc is None:
+                fut.set_result(None)
+            else:
+                fut.set_exception(exc)
+        loop.call_soon_threadsafe(done)
+
+    def _run(self) -> None:
+        while True:
+            first = self.q.get()
+            if first is None:
+                return
+            batch = [first]
+            deadline = time.perf_counter() + self.window
+            while len(batch) < self.MAX_BATCH:
+                try:
+                    wait = deadline - time.perf_counter()
+                    item = self.q.get(timeout=wait) if wait > 0 and self.busy else self.q.get_nowait()
+                except queue.Empty:
+                    break
+                if item is None:
+                    self.q.put(None)
+                    break
+                batch.append(item)
+            try:
+                with self.store.transaction():
+                    for calls, _, _ in batch:
+                        for fn, args in calls:
+                            fn(*args)
+                self.batches += 1
+                self.units += len(batch)
+                self.busy = len(batch) > 1          # only wait for company when writes are arriving together
+                for _, loop, fut in batch:
+                    self._resolve(loop, fut, None)
+            except Exception:
+                for calls, loop, fut in batch:        # isolate the failing unit(s)
+                    try:
+                        with self.store.transaction():
+                            for fn, args in calls:
+                                fn(*args)
+                        self.batches += 1
+                        self.units += 1
+                        self._resolve(loop, fut, None)
+                    except Exception as e:
+                        self._resolve(loop, fut, e)
+
+    def stats(self) -> dict:
+        return {"batches": self.batches, "units": self.units,
+                "units_per_commit": round(self.units / self.batches, 2) if self.batches else 0.0}
+
+    def close(self) -> None:
+        self.q.put(None)
+
+
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()[:24]
 
@@ -62,9 +167,11 @@ def _hash_token(token: str) -> str:
 class Conn:
     """One WebSocket connection. It may control some seats of one match, or only watch."""
 
-    def __init__(self, send: Send, client_id: str = "", display_name: str = ""):
+    def __init__(self, send: Send, client_id: str = "", display_name: str = "",
+                 close: Optional[Callable[[], Awaitable[None]]] = None):
         self.id = uuid.uuid4().hex[:8]
         self._send = send
+        self._close = close
         self.client_id = client_id
         self.display_name = display_name
         self.match: Optional["Match"] = None
@@ -78,6 +185,15 @@ class Conn:
             await self._send(msg)
         except Exception:                 # socket already closed: the match must not care
             self.alive = False
+
+    async def close(self, code: int = 1012) -> None:
+        """Drop the socket (1012 = service restart): the client or gateway reconnects elsewhere."""
+        self.alive = False
+        if self._close is not None:
+            try:
+                await self._close(code)
+            except Exception:
+                pass
 
 
 class Seat:
@@ -129,6 +245,7 @@ class Match:
         self.turn_deadline: Optional[float] = None
         self.seen_requests = set()
         self.status = "running"
+        self._joined = asyncio.Event()        # set whenever a connection attaches (start-up wait)
 
         self.policy = settings.get("disconnect_policy", "autopilot")
         self.human_turn_seconds = float(settings.get("human_turn_seconds", 0) or 0)
@@ -192,6 +309,19 @@ class Match:
         except Exception as e:            # fail closed: never acknowledge what is not durable
             raise PersistenceError(str(e)) from e
 
+    async def _durable(self, calls) -> None:
+        """Write to the database on the manager's writer thread, so a slow or locked database never
+        blocks the event loop (heartbeats, other matches). Raises PersistenceError if anything fails."""
+        try:
+            await self.manager.writer.submit(calls)
+        except Exception as e:            # fail closed: never acknowledge what is not durable
+            raise PersistenceError(str(e)) from e
+
+    def _check_lease(self) -> None:
+        own = self.manager.ownership
+        if own is not None and not own.may_write(self.match_id):
+            raise LeaseLost(self.match_id)
+
     # ------------------------------------------------------------------ messaging
 
     def _state_for(self, conn: Conn, kind: str = "STATE") -> dict:
@@ -206,8 +336,11 @@ class Match:
             except Exception:
                 suggestion = None
         remaining = (self.turn_deadline - time.monotonic()) if (self.turn_deadline and self.mode == "human") else 0.0
-        return P.state_message(s, self.match_id, self.seat_infos(), mine, acting, remaining,
-                               self.human_turn_seconds, self.seq, self.assistance, suggestion, kind)
+        msg = P.state_message(s, self.match_id, self.seat_infos(), mine, acting, remaining,
+                              self.human_turn_seconds, self.seq, self.assistance, suggestion, kind)
+        msg["version"] = self.seq             # versioned update: clients ignore anything older
+        msg["waiting_for_players"] = self.mode == "waiting"
+        return msg
 
     async def send_state(self, conn: Conn, kind: str = "STATE") -> None:
         await conn.push(self._state_for(conn, kind))
@@ -273,7 +406,9 @@ class Match:
         mine = self.seats_of(conn)
         await conn.push({"type": "JOINED", "match_id": self.match_id, "token": conn.token, "seats": mine,
                          "host": self.is_host(conn), "spectator": not mine, "event_seq": self.seq,
-                         "player_count": self.state.n})
+                         "version": self.seq, "player_count": self.state.n,
+                         "worker": self.manager.worker_id})
+        self._joined.set()
         await self.send_state(conn, "SNAPSHOT")
         for s_ in mine:
             await self._seat_changed(s_, "absent", "human", reason, notify=True)
@@ -322,8 +457,29 @@ class Match:
             return "human"
         return "autopilot" if self.policy == "autopilot" else "absent"
 
+    def _reserved_humans_connected(self) -> bool:
+        return all(self.is_connected(i) for i, st in enumerate(self.seats)
+                   if st.kind == "human" and st.token_hash is not None)
+
+    async def _await_players(self) -> None:
+        """Matchmade games: give every matched player a moment to connect before the first turn,
+        so nobody's opening move is played by the autopilot. Never longer than the configured wait."""
+        wait = float(self.settings.get("await_humans_s", 0) or 0)
+        if wait <= 0 or self.seq > 0:
+            return
+        deadline = time.monotonic() + wait
+        self.mode = "waiting"
+        while not self._reserved_humans_connected() and time.monotonic() < deadline:
+            self._joined.clear()
+            try:
+                await asyncio.wait_for(self._joined.wait(), min(0.5, max(0.01, deadline - time.monotonic())))
+            except asyncio.TimeoutError:
+                pass
+        self.mode = ""
+
     async def run(self) -> None:
         try:
+            await self._await_players()
             while not self.state.done:
                 seat = self.state.current
                 self.mode = self._mode_for(seat)
@@ -343,6 +499,17 @@ class Match:
             await self.broadcast_state()
         except asyncio.CancelledError:
             raise
+        except LeaseLost:
+            # Our lease may have expired (e.g. this process was stalled): another worker may be running the
+            # match now. Step aside without finishing the record; the gateway moves the players.
+            log.warning("match %s: lease no longer valid on %s, stepping aside", self.match_id, self.manager.worker_id)
+            self.status = "evicted"
+            if self.manager.matches.get(self.match_id) is self:
+                self.manager.matches.pop(self.match_id, None)
+            self.manager.counters["matches_evicted"] += 1
+            for c in list(self.conns):
+                await c.close()
+            self.conns.clear()
         except PersistenceError as e:
             log.error("match %s paused: persistence failure: %s", self.match_id, e)
             self.status = "paused"
@@ -419,7 +586,7 @@ class Match:
             loop = asyncio.get_running_loop()
             # Agents may be CPU-heavy (Planner): keep the event loop responsive.
             action, failure, latency, trace = await loop.run_in_executor(
-                None, request_action, agent, self.state, seat, AGENT_TIME_BUDGET)
+                self.manager.agent_pool, request_action, agent, self.state, seat, AGENT_TIME_BUDGET)
         finally:
             self.thinking = None
         await self._apply(seat, action, actor_type, agent=agent, failure=failure, latency=latency, trace=trace)
@@ -445,12 +612,15 @@ class Match:
         new_round = after.round != rnd and not after.done
         events = events_for_round(after, after.round, active_before) if new_round else []
         if self.store is not None:
-            self._persist(self.store.log_action, self.match_id, seq, after, turn, rnd, seat, action, actor_type,
-                          controller, model, failure, info, latency, trace or None)
-            for ev in events:
-                self._persist(self.store.log_event, self.match_id, seq, after.round, ev["kind"], ev)
+            self._check_lease()
+            t0 = time.perf_counter()
+            calls = [(self.store.log_action, (self.match_id, seq, after, turn, rnd, seat, action, actor_type,
+                                              controller, model, failure, info, latency, trace or None))]
+            calls += [(self.store.log_event, (self.match_id, seq, after.round, ev["kind"], ev)) for ev in events]
             if new_round:
-                self._persist(self.store.snapshot, self.match_id, seq, after)
+                calls.append((self.store.snapshot, (self.match_id, seq, after)))
+            await self._durable(calls)
+            self.manager.note_persist(time.perf_counter() - t0)
         # durable -> now it is the authoritative state and may be announced
         self.state, self.seq = after, seq
         self.last_was_attack = action[0] == ATTACK
@@ -473,8 +643,9 @@ class Match:
         drop_player(after, seat)
         seq = self.seq + 1
         if self.store is not None:
-            self._persist(self.store.log_action, self.match_id, seq, after, P.turn_id(after), after.round, seat,
-                          (DROP, -1, -1), "system", "", "", reason)
+            self._check_lease()
+            await self._durable([(self.store.log_action, (self.match_id, seq, after, P.turn_id(after), after.round,
+                                                          seat, (DROP, -1, -1), "system", "", "", reason))])
         self.state, self.seq = after, seq
 
     # ------------------------------------------------------------------ client requests
@@ -614,10 +785,24 @@ class Match:
 
 # ---------------------------------------------------------------------------- registry
 
-def _seat_name(kind: str, spec: str, index: int, display_name: str, host: bool) -> str:
+def _seat_name(kind: str, spec: str, index: int, human_name: str, host: bool) -> str:
     if kind == "human":
-        return display_name or ("You" if host else f"Hero {index + 1}")
-    return f"{spec.partition(':')[0].title()} {index}"
+        return human_name or ("You" if host else f"Hero {index + 1}")
+    return display_name(spec)
+
+
+def _agent_names(kinds: List[tuple]) -> Dict[int, str]:
+    """Lobby names for the computer seats; a second copy of the same opponent gets a number
+    ("Warlord", "Warlord 2")."""
+    seen: Dict[str, int] = {}
+    out: Dict[int, str] = {}
+    for i, (kind, spec) in enumerate(kinds):
+        if kind != "agent":
+            continue
+        base = display_name(spec)
+        seen[base] = seen.get(base, 0) + 1
+        out[i] = base if seen[base] == 1 else f"{base} {seen[base]}"
+    return out
 
 
 def parse_seats(start: dict, n: int) -> List[tuple]:
@@ -641,17 +826,71 @@ def parse_seats(start: dict, n: int) -> List[tuple]:
 
 
 class MatchManager:
-    def __init__(self, store: Optional[MatchStore], agent_delay: float = 1.2):
+    """All matches of one server process (or one game worker in the distributed deployment).
+
+    ownership (optional): an object with
+        async claim(match_id)   -> None    a brand-new match: take its lease
+        async acquire(match_id) -> bool    restoring a match: True if this worker won the lease
+        may_write(match_id)     -> bool    the lease is certainly still ours (checked before every write)
+        finished(match_id)      -> None    the match ended: give the lease up
+        abandon(match_id)       -> None    restoring failed here: give the lease up, keep it recoverable
+    """
+
+    def __init__(self, store: Optional[MatchStore], agent_delay: float = 1.2, ownership=None,
+                 worker_id: str = "local"):
         self.store = store
         self.agent_delay = agent_delay
+        self.ownership = ownership
+        self.worker_id = worker_id
         self.matches: Dict[str, Match] = {}
         self.started = time.time()
-        self.counters = {"matches_created": 0, "matches_restored": 0, "actions": 0}
+        self.counters = {"matches_created": 0, "matches_restored": 0, "matches_evicted": 0, "actions": 0}
+        self._persist_ms: List[float] = []
+        self._restore_locks: Dict[str, asyncio.Lock] = {}
+        self.writer = GroupCommitWriter(store) if store is not None else None
+        # Bounded agent concurrency: decisions queue for a few threads instead of all matches computing at
+        # once. Python threads share one CPU core per process, so more threads only make every decision
+        # slower (until all of them miss their time budget); queueing keeps throughput at the core's limit.
+        # A decision's time budget starts when its thread picks it up, not while it waits.
+        self.agent_pool = ThreadPoolExecutor(int(os.environ.get("HEXQUEST_AGENT_THREADS", "1")),
+                                             thread_name_prefix="hq-agent")
 
     def finished(self, match: Match) -> None:
-        pass   # finished matches stay addressable (spectators, late reconnects) until the server restarts
+        # finished matches stay addressable (spectators, late reconnects) until the server restarts
+        if self.ownership is not None:
+            self.ownership.finished(match.match_id)
+
+    def note_persist(self, seconds: float) -> None:
+        self._persist_ms.append(seconds * 1000.0)
+        if len(self._persist_ms) > 2000:
+            del self._persist_ms[:1000]
+
+    def persist_summary(self) -> dict:
+        xs = sorted(self._persist_ms)
+        group = self.writer.stats() if self.writer is not None else {}
+        if not xs:
+            return {"n": 0, "p50": 0.0, "p95": 0.0, **group}
+        return {"n": len(xs), "p50": round(xs[len(xs) // 2], 3), "p95": round(xs[int(len(xs) * 0.95)], 3),
+                **group}
+
+    def live(self) -> List[Match]:
+        return [m for m in self.matches.values() if m.status == "running"]
 
     async def create(self, conn: Conn, start: dict) -> Match:
+        """A host creates a match from the lobby (START): the host takes the first human seat."""
+        match, tokens = await self._new_match(start, host=conn)
+        await match.attach(conn, tokens["host"], reason="join")
+        match.start()
+        return match
+
+    async def create_reserved(self, start: dict, humans: List[dict]) -> tuple:
+        """A matchmade match: every human seat is reserved for one matched player
+        (humans = [{client_id, display_name}], in seat order). Returns (match, [token per human])."""
+        match, tokens = await self._new_match(start, humans=humans)
+        match.start()
+        return match, tokens["humans"]
+
+    async def _new_match(self, start: dict, host: Optional[Conn] = None, humans: Optional[List[dict]] = None):
         n = max(2, min(6, int(start.get("player_count", 3))))
         seed = int(start.get("map_seed", 12345))
         cfg = RulesConfig(board_radius=max(3, min(7, int(start.get("board_radius", 5)))),
@@ -673,40 +912,62 @@ class MatchManager:
             settings["assistance"] = False       # assisted games never count as experiments
 
         kinds = parse_seats(start, n)
+        agent_names = _agent_names(kinds)
         seats = []
         for i, (kind, spec) in enumerate(kinds):
             if kind == "agent":
                 agent = make_agent(spec, seed)
                 agent.reset({"seat": i, "n_players": n, "seed": seed})
-                seats.append(Seat("agent", _seat_name(kind, spec, i, "", False), agent, spec))
+                seats.append(Seat("agent", agent_names[i], agent, spec))
             else:
                 seats.append(Seat("human", ""))
         settings["seat_specs"] = [f"{k}:{sp}" if k == "agent" else "human" for k, sp in kinds]
+        if humans is not None:
+            settings["source"] = "matchmaking"
+            settings["await_humans_s"] = float(start.get("await_humans_s", 15) or 0)
 
         match = Match(self, match_id, state, seed, seats, settings, self.store, self.agent_delay)
-        host_token = match.issue_token(conn.display_name)
-        match.host_hash = settings["host_hash"] = _hash_token(host_token)
-        first_human = next((i for i, (k, _) in enumerate(kinds) if k == "human"), None)
-        for i, st in enumerate(seats):
-            if st.kind == "human":
-                st.name = _seat_name("human", "", i, conn.display_name if i == first_human else "", i == first_human)
-        if first_human is not None:
-            seats[first_human].token_hash = match.host_hash
-            seats[first_human].client_id = conn.client_id
+        tokens: dict = {"humans": []}
+        human_seats = [i for i, (k, _) in enumerate(kinds) if k == "human"]
+        identities = []                                   # (client_id, display_name) to record
+        if host is not None:
+            host_token = match.issue_token(host.display_name)
+            tokens["host"] = host_token
+            match.host_hash = settings["host_hash"] = _hash_token(host_token)
+            first_human = human_seats[0] if human_seats else None
+            for i in human_seats:
+                seats[i].name = _seat_name("human", "", i, host.display_name if i == first_human else "",
+                                           i == first_human)
+            if first_human is not None:
+                seats[first_human].token_hash = match.host_hash
+                seats[first_human].client_id = host.client_id
+            identities.append((host.client_id, host.display_name))
+        else:
+            match.host_hash = settings["host_hash"] = None      # matchmade: no host, seats are equal
+            for k, i in enumerate(human_seats):
+                who = humans[k] if k < len(humans) else {}
+                token = match.issue_token(str(who.get("display_name", "")))
+                tokens["humans"].append({"seat": i, "token": token})
+                st = seats[i]
+                st.token_hash, st.client_id = _hash_token(token), str(who.get("client_id", ""))[:64]
+                st.name = str(who.get("display_name", "") or "")[:32] or _seat_name("human", "", i, "", False)
+                identities.append((st.client_id, st.name))
         if self.store is not None:
-            if conn.client_id:
-                self.store.touch_player(conn.client_id, conn.display_name)
+            for cid, name in identities:
+                if cid:
+                    self.store.touch_player(cid, name)
             self.store.create_match(match_id, state, seed, [match._seat_row(i) for i in range(n)],
-                                    source="server", settings=settings)
+                                    source=settings.get("source", "server"), settings=settings)
         match._save_tokens()
+        if self.ownership is not None:
+            await self.ownership.claim(match_id)
         self.matches[match_id] = match
         self.counters["matches_created"] += 1
-        await match.attach(conn, host_token, reason="join")
-        match.start()
-        return match
+        return match, tokens
 
     def restore(self, match_id: str) -> Optional[Match]:
-        """Backend restart recovery: rebuild a running match from its snapshot + action log."""
+        """Backend restart / failover recovery: rebuild a running match from its snapshot + action log.
+        In the distributed deployment call locate() instead: it wins the lease first."""
         if self.store is None:
             return None
         rec = self.store.get_match(match_id)
@@ -722,7 +983,8 @@ class MatchManager:
                 spec = spec_entry[6:] if spec_entry.startswith("agent:") else (row["agent_name"] or "greedy")
                 agent = make_agent(spec, rec["map_seed"])
                 agent.reset({"seat": i, "n_players": state.n, "seed": rec["map_seed"]})
-                seats.append(Seat("agent", _seat_name("agent", spec, i, "", False), agent, spec))
+                saved = names[i] if i < len(names) and names[i] else _seat_name("agent", spec, i, "", False)
+                seats.append(Seat("agent", saved, agent, spec))
             else:
                 seats.append(Seat("human", names[i] if i < len(names) else f"Hero {i + 1}"))
                 seats[-1].client_id = row["controller_id"].replace("user:", "") if row["controller_id"] else ""
@@ -741,6 +1003,56 @@ class MatchManager:
 
     def get(self, match_id: str) -> Optional[Match]:
         return self.matches.get(match_id) or self.restore(match_id)
+
+    async def locate(self, match_id: str) -> tuple:
+        """(match, error). Local matches are returned directly; a stored running match is restored only
+        if this worker wins its lease (error "not_owner" otherwise, so the gateway asks the right worker)."""
+        m = self.matches.get(match_id)
+        if m is not None:
+            return m, None
+        if self.store is None:
+            return None, "no_such_match"
+        lock = self._restore_locks.setdefault(match_id, asyncio.Lock())
+        async with lock:                     # the supervisor and a gateway may ask at the same moment
+            return await self._locate_locked(match_id)
+
+    async def _locate_locked(self, match_id: str) -> tuple:
+        m = self.matches.get(match_id)
+        if m is not None:
+            return m, None
+        rec = self.store.get_match(match_id)
+        if rec is None:
+            return None, "no_such_match"
+        if rec["status"] != "running":
+            return None, "no_such_match"
+        if self.ownership is not None and not await self.ownership.acquire(match_id):
+            return None, "not_owner"
+        try:
+            m = self.restore(match_id)
+        except Exception:
+            if self.ownership is not None:
+                getattr(self.ownership, "abandon", self.ownership.finished)(match_id)
+            raise
+        return (m, None) if m is not None else (None, "no_such_match")
+
+    async def evict(self, match_id: str, reason: str = "lease_lost") -> None:
+        """Stop a match here WITHOUT finishing its record (another worker owns it now, or this worker is
+        draining). Its sockets are closed so gateways and clients reconnect to the new owner."""
+        m = self.matches.pop(match_id, None)
+        if m is None:
+            return
+        if m.task and not m.task.done():
+            m.task.cancel()
+            try:
+                await m.task
+            except (asyncio.CancelledError, Exception):
+                pass
+        m.status = "evicted"
+        for c in list(m.conns):
+            await c.close()
+        m.conns.clear()
+        self.counters["matches_evicted"] += 1
+        log.warning("evicted match %s (%s)", match_id, reason)
 
     async def shutdown(self) -> None:
         """Stop drivers WITHOUT finishing the records: running matches resume after a restart."""

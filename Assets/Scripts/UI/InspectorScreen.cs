@@ -50,7 +50,7 @@ namespace HexQuest
             var newer = UIKit.Button(panel, "Newer", "Newer >", () => Page(-1), false, 22);
             ((RectTransform)newer.transform).Place(UIKit.TL, UIKit.TL, new Vector2(790f, -500f), new Vector2(170f, 52f));
 
-            chartTitle = UIKit.AddText(panel, "Learner training curve", 28, Palette.Gold, TextAnchor.MiddleLeft, true).Shadow(2f);
+            chartTitle = UIKit.AddText(panel, "Oracle training curve", 28, Palette.Gold, TextAnchor.MiddleLeft, true).Shadow(2f);
             chartTitle.rectTransform.Place(UIKit.TL, UIKit.TL, new Vector2(600f, -568f), new Vector2(1060f, 40f));
             var chartBox = UIKit.NewRect("ChartBox", panel).Place(UIKit.TL, UIKit.TL, new Vector2(600f, -612f), new Vector2(1060f, 220f));
             chartBox.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.28f);
@@ -205,10 +205,10 @@ namespace HexQuest
             ClearChart();
             if (curve == null || curve.points == null || curve.points.Count == 0)
             {
-                chartNote.text = "No training curve available (offline mode, or the Learner has not been trained yet).";
+                chartNote.text = "No training curve available (offline mode, or the Oracle has not been trained yet).";
                 return;
             }
-            chartTitle.text = "Learner training curve  -  model " + curve.model_id;
+            chartTitle.text = "Oracle training curve  -  model " + curve.model_id;
             float W = chart.rect.width > 10f ? chart.rect.width : 1040f, H = chart.rect.height > 10f ? chart.rect.height : 200f;
             int maxG = Mathf.Max(1, curve.points[curve.points.Count - 1].games);
             Box(chart, new Vector2(W * 0.5f, H * 0.5f), new Vector2(W, 2f), new Color(1f, 1f, 1f, 0.25f));   // 50% line
@@ -221,7 +221,7 @@ namespace HexQuest
             }
             var last = curve.points[curve.points.Count - 1];
             var first = curve.points[0];
-            chartNote.text = "Win rate vs Greedy on checkpoint-selection seeds (bars = 95% CI; gold = best checkpoint). " +
+            chartNote.text = "Win rate vs the Warlord on checkpoint-selection seeds (bars = 95% CI; gold = best checkpoint). " +
                              "Untrained " + Mathf.RoundToInt(first.win_vs_greedy * 100f) + "%  ->  after " + last.games + " games " +
                              Mathf.RoundToInt(last.win_vs_greedy * 100f) + "%.  Middle line = 50%.";
         }

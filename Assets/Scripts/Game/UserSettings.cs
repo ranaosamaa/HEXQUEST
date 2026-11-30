@@ -44,7 +44,8 @@ namespace HexQuest
         public static int ResHeight { get { return GetI("resh", Screen.height); } set { Set("resh", value); } }
         public static int Quality   { get { return Mathf.Clamp(GetI("quality", 2), 0, 3); } set { Set("quality", Mathf.Clamp(value, 0, 3)); Raise(); } }
         public static bool VSync    { get { return GetI("vsync", 1) == 1; } set { Set("vsync", value ? 1 : 0); Raise(); } }
-        public static float UiScale { get { return Mathf.Clamp(GetF("uiscale", 1f), 0.8f, 1.3f); } set { Set("uiscale", Mathf.Clamp(value, 0.8f, 1.3f)); Raise(); } }
+        // 1 = the interface fills the window as far as it fits; smaller values leave more room for the board.
+        public static float UiScale { get { return Mathf.Clamp(GetF("uiscale", 1f), 0.7f, 1f); } set { Set("uiscale", Mathf.Clamp(value, 0.7f, 1f)); Raise(); } }
 
         public static string ServerUrl { get { return GetS("server", "ws://127.0.0.1:8765/ws"); } set { Set("server", value.Trim()); Raise(); } }
         public static bool UseMock     { get { return GetI("mock", 0) == 1; } set { Set("mock", value ? 1 : 0); Raise(); } }
@@ -139,10 +140,26 @@ namespace HexQuest
             SetPipelineProperty("renderScale", QualityScale[q]);
         }
 
+        public static readonly Vector2Int DefaultWindow = new Vector2Int(1600, 900);
+
+        /// <summary>The game starts in a resizable window; Fullscreen (Settings, or F11) switches to borderless
+        /// fullscreen. Without a resolution chosen in Settings, fullscreen uses the monitor's own resolution and
+        /// the window goes back to 1600 x 900 (smaller on small monitors).</summary>
         public static void ApplyDisplay()
         {
             var mode = Fullscreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
             int w = ResWidth, h = ResHeight;
+            if (!PlayerPrefs.HasKey("hq_resw"))
+            {
+                var display = Screen.currentResolution;
+                if (Fullscreen) { w = display.width; h = display.height; }
+                else if (Screen.fullScreenMode != FullScreenMode.Windowed)
+                {
+                    w = Mathf.Min(DefaultWindow.x, display.width - 80);
+                    h = Mathf.Min(DefaultWindow.y, display.height - 120);
+                }
+                else return;                         // a window the player may have resized: leave it
+            }
             if (Screen.width != w || Screen.height != h || Screen.fullScreenMode != mode)
                 Screen.SetResolution(w, h, mode);
         }

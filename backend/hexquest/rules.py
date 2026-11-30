@@ -1,11 +1,11 @@
-"""Versioned, FROZEN rules configuration (v1.0.0, documented in RULES.md). Every tunable number lives here.
+"""Versioned, FROZEN rules configuration (documented in the README, "The rules in numbers"). Every tunable number lives here.
 
 Action types use the SAME integer values as the Unity client's ActionType enum
 (Move=0 ... Pass=6), so messages can be mapped one-to-one later.
 """
 from dataclasses import dataclass, asdict
 
-RULES_VERSION = "1.1.0"   # frozen: see RULES.md. Bump on ANY change below (models become stale)
+RULES_VERSION = "1.1.0"   # frozen: see the README rules table. Bump on ANY change below (models become stale)
 
 MOVE, CLAIM, REINFORCE, ATTACK, GATHER, UPGRADE, PASS = range(7)
 DROP = 7  # internal marker used in match logs when a seat is removed; never a legal agent action

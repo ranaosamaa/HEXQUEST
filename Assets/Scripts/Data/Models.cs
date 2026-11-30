@@ -13,7 +13,7 @@ namespace HexQuest
     public enum SeatType { Empty = 0, Human = 1, Agent = 2 }
     public enum ActionType { Move, Claim, Reinforce, Attack, Gather, Upgrade, Pass }
     public enum CellStatus { Normal = 0, Blocked = 1 }
-    public enum ConnectionStatus { Connecting, Connected, Reconnecting, Lost }
+    public enum ConnectionStatus { Connecting, Connected, Reconnecting, Lost, Searching }
 
     [Serializable]
     public class CellData
@@ -78,6 +78,8 @@ namespace HexQuest
         public bool has_suggestion;
         public LegalAction suggestion;                    // advisor's pick (assistance only)
         public RulesInfo rules = new RulesInfo();         // numbers for tooltips; the server decides legality
+        public int version;                // versioned update: number of actions applied so far
+        public bool waiting_for_players;   // matchmade game: waiting for the matched players to connect
     }
 
     /// <summary>Rule numbers the server sends with every STATE, so the client never hard-codes them.</summary>
@@ -243,6 +245,12 @@ namespace HexQuest
         public string join_token = "";
         public int join_seat = -1;                   // -1 = spectate, otherwise an open human seat
         public bool IsJoin { get { return !string.IsNullOrEmpty(join_match_id); } }
+
+        // Matchmaking (main menu "Find a Match"): the server groups players and starts the match
+        public bool queue = false;
+        public int queue_players = 4;                // seats wanted, 2..6
+        public float queue_fill_after = 20f;         // seconds before computer players fill empty seats (0 = never)
+        public bool IsQueue { get { return queue && !IsJoin; } }
     }
 
     // --------------------------------------------------------------------- read-only HTTP data

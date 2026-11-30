@@ -35,8 +35,8 @@ namespace HexQuest
             sfx = SliderRow(panel, "Effects", 70f, -370f, UserSettings.Sfx, v => { UserSettings.Sfx = v; AudioManager.PlaySfx("claim", 0.5f); });
 
             Header(panel, "Interface", 70f, -470f);
-            uiScale = SliderRow(panel, "UI size", 70f, -530f, Mathf.InverseLerp(0.8f, 1.3f, UserSettings.UiScale),
-                v => { UserSettings.UiScale = Mathf.Lerp(0.8f, 1.3f, v); uiScaleText.text = Mathf.RoundToInt(UserSettings.UiScale * 100f) + "%"; });
+            uiScale = SliderRow(panel, "UI size", 70f, -530f, Mathf.InverseLerp(0.7f, 1f, UserSettings.UiScale),
+                v => { UserSettings.UiScale = Mathf.Lerp(0.7f, 1f, v); uiScaleText.text = Mathf.RoundToInt(UserSettings.UiScale * 100f) + "%"; });
             uiScaleText = UIKit.AddText(panel, "", 28, Palette.Gold, TextAnchor.MiddleRight, false);
             uiScaleText.rectTransform.Place(UIKit.TL, UIKit.TL, new Vector2(600f, -480f), new Vector2(120f, 40f));
 
@@ -48,7 +48,7 @@ namespace HexQuest
 
             // ---- right column: display + graphics
             Header(panel, "Display", 800f, -150f);
-            Label(panel, "Fullscreen", 800f, -222f);
+            Label(panel, "Fullscreen (F11)", 800f, -222f);
             fullscreen = UIKit.Toggle(panel, "Fullscreen", UserSettings.Fullscreen, v => { UserSettings.Fullscreen = v; UserSettings.ApplyDisplay(); }, 60f);
             ((RectTransform)fullscreen.transform).Place(UIKit.TL, UIKit.TL, new Vector2(1280f, -212f), new Vector2(60f, 60f));
 

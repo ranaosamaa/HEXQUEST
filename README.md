@@ -1,7 +1,44 @@
+<p align="center"><img src="Assets/Icon/hexquest_icon_256.png" width="128" alt="HexQuest icon"></p>
+
 # HexQuest
 
 A turn-based strategy game on a map of hexagons, for 2 to 6 players. Any seat can be a person or a
-computer opponent, and people can step in and out of a seat during a match.
+computer opponent, and people can step in and out of a seat during a match. Behind the game runs a game
+server that can be spread over several machines: it matches players together, runs many matches at once
+and keeps every match going when one of its machines fails.
+
+![Main menu](images/01_main_menu.png)
+
+| | |
+|---|---|
+| ![A match in progress](images/04_match.png) | ![Choosing the party in the lobby](images/02_lobby.png) |
+| A match in progress: your territory is blue, the computer players own the other colours | The lobby: choose the opponents, the map and the match options |
+| ![The Agent Inspector](images/06_agent_inspector.png) | ![Find a Match](images/03_find_a_match.png) |
+| The Agent Inspector: what each computer player considered and how long it thought | Find a Match: the server puts waiting players together |
+
+![Chronicles](images/07_chronicles.png)
+*Chronicles: every match ever played can be replayed move by move.*
+
+---
+
+## Contents
+
+1. [How the game works](#how-the-game-works)
+2. [The computer opponents](#the-computer-opponents)
+3. [Playing together and other features](#playing-together-and-other-features)
+4. [Quick start: the downloadable game](#quick-start-the-downloadable-game)
+5. [Setting up the project](#setting-up-the-project)
+6. [Playing from the project](#playing-from-the-project)
+7. [The distributed server](#the-distributed-server)
+8. [How the server stays correct when things fail](#how-the-server-stays-correct-when-things-fail)
+9. [Measured performance](#measured-performance)
+10. [Working with the computer players](#working-with-the-computer-players)
+11. [Saved matches and replays](#saved-matches-and-replays)
+12. [Operations: health, backups, recovery, updates](#operations-health-backups-recovery-updates)
+13. [Building the downloadable game](#building-the-downloadable-game)
+14. [Reference](#reference)
+15. [What the project covers](#what-the-project-covers)
+16. [Common problems](#common-problems)
 
 ---
 
@@ -20,7 +57,7 @@ If two players tie, the one with more land wins.
 |---|---|
 | **Move** | Walk your hero to a neighbouring hex. |
 | **Claim** | Pay 10 coins to take an empty hex next to your land. |
-| **Reinforce** | Pay 6 coins to add a soldier to one of your hexes. More soldiers means a stronger hex. |
+| **Reinforce** | Pay 6 coins to add a soldier to one of your hexes (at most 9). More soldiers means a stronger hex. |
 | **Attack** | Strike an enemy hex next to one of yours that has at least 2 soldiers. Both sides roll one die per soldier; the higher total wins, and a tie goes to the defender. Win and the hex becomes yours. |
 | **Gather** | Collect coins where your hero stands. Hexes with gold deposits give more. |
 | **Upgrade** | Pay coins to gather more from now on (up to level 3). |
@@ -32,6 +69,8 @@ become impassable for a few rounds, and in some setups a player can drop out of 
 Nobody, including the computer players, knows in advance when these will happen.
 
 **Maps:** Medium (91 hexes), Large (127) or Huge (169).
+
+The exact numbers are in [the rules table](#the-rules-in-numbers-version-110) at the end.
 
 ---
 
@@ -48,41 +87,79 @@ right now. None of them can peek at future dice or future surprises.
 | **Tactician** (Adaptive) | Watches how each rival plays during the match (who attacks, who expands, who hoards) and changes its priorities: it defends when attacked, races for land against fast expanders and strikes back at its main attacker. It does not remember anything between matches. |
 | **Oracle** (Learned) | Taught itself by playing thousands of practice games and keeping what worked. Its judgement is fixed during a real match, so its results are fair and repeatable. |
 
-**Seats you can control in the game:**
+These names are used everywhere in the game: in the lobby, on the seats, in the move feed, in the
+captions and in the Agent Inspector. A second copy of the same opponent gets a number ("Warlord 2").
 
-- **Friend:** an open seat that a second person joins from their own computer.
-- **Take over / Hand back:** take control of any computer seat mid-match, then give it back.
-- **Autopilot:** if your connection drops or you keep running out of time, a computer player covers
-  your seat until you return.
-
-**The Agent Inspector** (book button in a match) shows what each computer player considered before
-its last move and how long it thought. **Chronicles** (main menu) replays any finished match move by
-move.
+**How strong they are** (measured in computer-vs-computer tournaments):
+- **Oracle:** beats the Warlord in about 71% of two-player games. Each of its three training runs scored
+  about 31 points more per game than the untrained version (95% confidence interval ±2).
+- **Tactician:** on par with or slightly better than the Warlord (52-57% over 300 games).
 
 ---
 
-## Running the project
+## Playing together and other features
 
-The project has two parts:
+- **Find a Match** (main menu): choose how many players you want (2-6) and when computer players may fill
+  empty seats (after 10, 20 or 45 seconds, or never), then click **Search**. Everyone searching for the
+  same match size is put in the same match.
+  - To try it alone, choose "after 10 s": computer players join you when nobody else comes.
+  - To be matched with someone, start a second copy of the game (or let a friend search) with the same size.
+- **Friend seats:** in the lobby, set a seat to **Friend** and start the match. Give your friend the match
+  code from the in-game **Seats** panel; they open **Join a Quest** from the main menu and enter it.
+  Choosing "Spectate" there lets someone watch without a seat.
+- **Take over / Hand back:** in the **Seats** panel the host can take control of any computer seat and
+  give it back later (between turns). The computer player keeps its memory of the match.
+- **Autopilot:** if your connection drops or you keep running out of time, a computer player covers your
+  seat until you return. Your game reconnects by itself, and the board is restored exactly.
+- **Turn timer and Advisor** (lobby): a time limit per turn, and an advisor that shows the exact odds of
+  an attack and suggests a move. Matches played with the advisor are marked as assisted.
+- **Agent Inspector** (book button during a match): for each computer player, the moves it considered with
+  their values, how long it thought, and the Oracle's training curve.
+- **Chronicles** (main menu): replays any saved match with play, pause, step, speed and a time slider.
+- **Many games at once:** the server can be split over several machines. If the one running your match
+  crashes, the match moves to another one within a few seconds and carries on from the last move. The
+  game shows "Game server lost - moving your match..." and then continues.
+- **Offline practice** (Settings): play simple built-in opponents without any server.
+- **Window and display:** the game starts in a resizable window. **Fullscreen** is in Settings, or press
+  **F11**. Every screen scales to fit the window, whatever its size or shape. **UI size** (70-100%) makes
+  the interface smaller to leave more room for the map.
 
-- **The game server** (Python, `backend/`). It holds the real game, the computer players and the
-  saved matches.
-- **The game client** (Unity, `Assets/`). It is the window you play in.
+---
 
-Start the server first, then press Play in Unity.
+## Quick start: the downloadable game
 
-All commands below are for **Git Bash**.
+If the game has been built (see [Building the downloadable game](#building-the-downloadable-game)), it is a
+folder with `HexQuest.exe`. No Unity, Python or other installs are needed to play.
 
-### 1. Install once per PC
+1. Unzip `HexQuest-Windows.zip` anywhere, or use the `Build/HexQuest/` folder inside the project.
+2. Double-click `HexQuest.exe`.
+3. Click **Begin Quest**, choose the opponents, then **Start Quest**.
+
+The game starts its own server in the background and stops it when you quit. It saves matches in the
+project's `backend/data/` folder when the game folder is inside the project, otherwise in a `data` folder
+inside the game folder. It never uses your user profile.
+
+The first time, Windows SmartScreen or your antivirus may warn about an unknown app, because the files are
+not digitally signed: choose **More info > Run anyway**. Windows Firewall may also ask about network
+access; allowing private networks is only needed to play with friends on other PCs.
+
+---
+
+## Setting up the project
+
+All commands below are for **Git Bash**. Commands that start with `python -m hexquest` run from the
+`backend` folder with the Python environment active.
+
+### Install once per PC
 
 | Program | Notes |
 |---|---|
 | Python 3.12 or newer | python.org. Tick **"Add python.exe to PATH"** in the installer. |
-| Unity Hub + Unity **6000.6.9f1** | In Unity Hub: Installs → Install Editor → 6000.6.9f1. |
+| Unity Hub + Unity **6000.6.9f1** | In Unity Hub: Installs > Install Editor > 6000.6.9f1, with Windows Build Support. |
 | Git for Windows | Gives you Git Bash. |
-| Docker Desktop | Optional. Only needed to run the server in a container. |
+| Docker Desktop | Optional. Only needed for the Docker version of the distributed server. |
 
-### 2. Install the Python packages (once per copy of the project)
+### Install the Python packages (once per copy of the project)
 
 Go to the backend folder:
 ```bash
@@ -94,96 +171,284 @@ Create the environment (skip this if `.venv` already exists):
 python -m venv .venv
 ```
 
-Activate it:
+Activate it. The prompt then starts with `(.venv)`; do this in every new Git Bash window:
 ```bash
 source .venv/Scripts/activate
 ```
 
-Install the packages:
+Install the packages. Run this again after updating the project, because new packages are sometimes added:
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-Check everything works. It should end with `86 passed`:
+Check everything works. It should end with `99 passed, 2 skipped`:
 ```bash
 python -m pytest tests -q
 ```
+The 2 skipped tests need a PostgreSQL database server. They run automatically in CI (GitHub Actions on
+every push); skipping them on your PC is normal.
 
-### 3. Start the server (keep this window open)
+---
 
-Go to the backend folder:
-```bash
-cd "/r/Hagat Mohema/26F/DIA/PROJECT/HEXQUEST/backend"
-```
+## Playing from the project
 
-Activate the environment:
-```bash
-source .venv/Scripts/activate
-```
+### 1. Start the server (keep this window open)
 
-Start the server:
 ```bash
 python -m uvicorn hexquest.server.app:app --port 8765
 ```
+Wait for `Uvicorn running on http://127.0.0.1:8765`. To check it, open http://127.0.0.1:8765/health in a
+browser: it should show `"ok": true`. Stop it with **Ctrl+C**.
 
-Wait for `Uvicorn running on http://127.0.0.1:8765`. To check it, open
-http://127.0.0.1:8765/health in a browser: it should show `"ok": true`. Stop it with **Ctrl+C**.
+### 2. Play in Unity
 
-### 4. Play in Unity
-
-1. In Unity Hub, click **Add** and pick the `HEXQUEST` folder, then open it. The first time,
-   Unity downloads its packages, which takes a few minutes.
+1. In Unity Hub, click **Add** and pick the `HEXQUEST` folder, then open it. The first time, Unity
+   downloads its packages, which takes a few minutes.
 2. Open `Assets/Scenes/SampleScene` if it is not already open.
 3. Press **Play**, then click **Begin Quest**.
-4. The lobby's status chip should say "Server online". Choose the map, opponents, turn timer and
-   advisor, then click **Start Quest**.
+4. The lobby's status chip should say "Server online". Choose the map, opponents, turn timer and advisor,
+   then click **Start Quest**.
 
-**No server?** Turn on **Offline practice** in Settings to play simple built-in opponents. The
-opponent types, friends, the inspector and replays need the server.
+**No server?** Turn on **Offline practice** in Settings. The named opponents, friends, Find a Match, the
+Inspector and replays need the server.
 
-**Playing with a friend on another PC:**
-1. On your PC, start the server with `--host 0.0.0.0` added to the command, and allow port 8765
-   through Windows Firewall.
+### 3. Playing with a friend on another PC
+
+1. On your PC, start the server so other computers can reach it, and allow port 8765 through Windows
+   Firewall when asked:
+   ```bash
+   python -m uvicorn hexquest.server.app:app --port 8765 --host 0.0.0.0
+   ```
 2. In the lobby, set one seat to **Friend** and start the match.
 3. Find the match code in the in-game **Seats** panel and send it to your friend.
 4. Your friend sets the server address in Settings to `ws://<your PC's IP>:8765/ws`.
 5. Your friend opens **Join a Quest** from the main menu and enters the code.
 
-### 5. Useful extras
+Running tournaments at the same time works, but they use a lot of CPU, so opponents may feel slower.
 
-Run these in a second Git Bash window, with the environment activated.
+---
 
-Play computer-vs-computer matches and compare the players:
-```bash
-python -m hexquest.tournament --agents learner adaptive greedy --games 30 --workers 4
+## The distributed server
+
+Instead of one server program, the distributed version runs several programs that work together. The
+game connects to it exactly as to the single server, so nothing changes in the game's Settings.
+
+```
+ game clients / test bots
+          |  WebSocket
+          v
+   +-------------+        +-------------------------+
+   |  gateway(s) |------->|  game servers (workers) |  each match runs on exactly one worker
+   +-------------+        +-------------------------+
+        |    |                  |           |
+        |    +----- Redis ------+           |  every move is saved before it is announced
+        |   (who runs what, queues)         v
+        |           |                 +------------+
+        +---------->| matchmaker  |   | PostgreSQL |  matches, moves, snapshots, results
+                    | + supervisor|   +------------+
 ```
 
-Retrain the Oracle (about 6 minutes). Afterwards, restart the server so it loads the new version:
+| Part | What it does |
+|---|---|
+| **Gateway** (port 8765) | The only address players connect to. Sends each player to the game server that runs their match and moves them if that server fails. Several gateways can run side by side. |
+| **Game servers ("workers")** (ports 9101, 9102, ...) | Each runs many matches: checks every move, runs the computer players, saves every move. |
+| **Matchmaker and supervisor** | Groups players who pressed **Find a Match** and places new matches on the least busy worker. Restarts the matches of a crashed worker on the others. A second copy can wait as a standby. |
+| **Redis** (port 6390 locally) | Shared memory the parts use to coordinate: which worker runs which match, which workers are alive, the matchmaking queue. Locally, a built-in stand-in is used, so nothing needs installing. |
+| **Database** | Every match, move, snapshot and result. Locally a SQLite file; in the Docker version PostgreSQL. |
+
+### Run it on this PC
+
+Stop the normal server first, because both use port 8765. Then start a gateway, the matchmaker and 3 game
+servers (keep this window open):
 ```bash
-python -m hexquest.learn.pipeline --games 3000 --runs 3 --eval-games 400
+python -m hexquest.cluster up --workers 3
+```
+Wait for `HexQuest cluster is up`, then press Play in Unity (or start `HexQuest.exe`). Stop everything with
+**Ctrl+C**.
+
+The same, but crashed game servers are started again automatically:
+```bash
+python -m hexquest.cluster up --workers 3 --restart
 ```
 
-List the saved matches:
+More gateways (on ports 8765, 8766, ...):
 ```bash
-python -m hexquest.replay --list
+python -m hexquest.cluster up --workers 3 --gateways 2
 ```
 
-Check that every saved match replays exactly:
+What is running where:
+- http://127.0.0.1:8765/cluster shows the workers, how busy each one is, which worker runs which match,
+  and the matchmaking queue.
+- http://127.0.0.1:8765/metrics shows the counters: matches, moves, failovers and matchmaking.
+
+**Crash demo:** during a match, open Task Manager, find a `python` process whose command line contains
+`hexquest.cluster worker`, and end it. The game shows "Game server lost - moving your match to another
+server...", and a few seconds later the match continues from the last move on another game server.
+
+Each part can also be started on its own, which is how Docker runs them:
+
+| Command | Starts |
+|---|---|
+| `python -m hexquest.cluster gateway --port 8765 --redis redis://HOST:6379/0 --db DATABASE` | A gateway |
+| `python -m hexquest.cluster worker --port 9101 --redis ... --db ...` | A game server |
+| `python -m hexquest.cluster matchmaker --redis ...` | The matchmaker and supervisor |
+| `python -m hexquest.cluster redis --port 6379` | The built-in Redis stand-in |
+
+`DATABASE` is a SQLite file path or a PostgreSQL address such as
+`postgresql://hexquest:hexquest@localhost:5432/hexquest`.
+
+### Run it with Docker (real Redis and PostgreSQL)
+
+From the `backend` folder. Start a gateway, the matchmaker, 3 game servers, Redis and PostgreSQL:
 ```bash
-python -m hexquest.replay --verify-all
+docker compose up -d --build --scale worker=3
 ```
 
-Make a backup of the match database:
+Check it. Look for `"ok": true` and `"workers": 3`:
 ```bash
-python -m hexquest.ops backup
+curl http://127.0.0.1:8765/health
 ```
 
-Run the server in Docker instead of step 3 (from `backend/`):
+Watch the logs (one JSON line per event):
 ```bash
-docker compose up -d --build
+docker compose logs -f gateway matchmaker worker
 ```
 
-| In the game | Name used in commands |
+Crash demo: kill one game server container. Its matches move to the others within a few seconds:
+```bash
+docker kill $(docker compose ps -q worker | head -n 1)
+```
+
+Add capacity. New workers register themselves and get new matches:
+```bash
+docker compose up -d --scale worker=5
+```
+
+Stop everything:
+```bash
+docker compose down
+```
+
+To run the single server in one container instead:
+```bash
+docker build -t hexquest-server .
+```
+```bash
+MSYS_NO_PATHCONV=1 docker run -d --name hexquest -p 8765:8765 -v hexquest-data:/data hexquest-server
+```
+
+---
+
+## How the server stays correct when things fail
+
+| Problem | How it is handled |
+|---|---|
+| **Keeping every player's view identical** | A match has one authoritative copy, on one worker. That worker applies the match's moves one at a time, saves each one, and only then announces it. Every update carries a version number (the move count); players' games ignore anything older than what they already have, and after a reconnect they receive a full snapshot. |
+| **Conflicting or invalid moves** | A move must name the current turn, come from the seat's owner, be legal and have a fresh request id. Anything else is refused with a reason and the player's game is resynchronised. Seat changes only happen between turns. |
+| **Matching players and choosing a server** | The matchmaker groups waiting players oldest first and fills empty seats with computer players after the chosen wait. It removes the tickets before creating the match, so no player is seated twice. New matches go to a worker chosen by "power of two choices": two random workers with free room, the less busy one wins. This spreads matches that start at the same moment. Matched players get up to 15 seconds to connect before the first turn. |
+| **More matches** | Matches are independent, so they spread over workers. More workers and gateways are added by starting more processes or containers; they register themselves. |
+| **A player disconnects** | The match keeps running. The autopilot covers the seat; the game reconnects with its seat token and gets the board back exactly. |
+| **A game server crashes** | Each worker holds a 4-second lease on each of its matches and renews it every second. When a worker dies, its leases expire, the supervisor gives each of its matches to a live worker, and that worker rebuilds the match from the database (last snapshot plus the moves after it, every state checked). Gateways move the players there with their seat tokens. |
+| **A game server is cut off or stalls** | Before every save a worker checks that its lease is still certainly valid; if not, it stops the match without saving anything. If an out-of-date copy still tries to save, the database refuses the duplicate move number and that copy stops: there is always exactly one history. |
+| **A game server is shut down on purpose** | It stops its matches and hands their leases back at once, so they continue elsewhere immediately. |
+| **The matchmaker crashes** | A standby matchmaker takes over when the leader's lease expires. Waiting players stay in the queue. |
+| **A gateway crashes** | Players reconnect (to any gateway) with their seat tokens. Matches are not affected. |
+| **The database refuses a save** | The match pauses instead of continuing with unsaved history, and continues from the last saved move once the problem is fixed. |
+| **Server speed** | Each worker saves the moves of all its matches through one writer that groups whatever is waiting into one transaction ("group commit"); every move is still saved before it is announced. Computer players think on one queue per worker, so many thinking at once cannot slow all of them down. |
+
+---
+
+## Measured performance
+
+How to repeat the measurements: each one starts its own temporary servers, so stop any running server or
+cluster first. Each takes several minutes, and the reports (Markdown with a chart, plus JSON) are written
+to `backend/reports/ds/`.
+
+Capacity: how many matches 1, 2 and 4 game servers can hold at normal game speed, with a Strategist in
+every match. `--failover` also kills a game server mid-run and measures how fast its matches come back:
+```bash
+python -m hexquest.loadtest bench --workload capacity --workers 1 2 4 --matches 4 8 16 32 --failover
+```
+
+Stress: the most moves per second, with computer players that do not pause:
+```bash
+python -m hexquest.loadtest bench --workload stress --workers 1 2 4 --matches 8 16 32 64 --failover
+```
+
+Load any running server (the single server, the cluster or Docker) with 16 matches for 30 seconds:
+```bash
+python -m hexquest.loadtest run --url ws://127.0.0.1:8765/ws --matches 16 --duration 30
+```
+
+The same against Docker, killing one game server after 8 seconds; it fails if any match is lost or
+inconsistent:
+```bash
+python -m hexquest.loadtest run --url ws://127.0.0.1:8765/ws --matches 6 --duration 30 --kill-at 8 --kill-cmd "docker kill $(docker compose ps -q worker | head -n 1)" --require-recovery
+```
+
+### Results on the development PC
+
+The machine had 16 logical CPUs, Windows 11 and Python 3.13. Each part was a separate process, using the
+built-in Redis stand-in and one shared SQLite file.
+
+**Capacity** (normal pacing; Strategist, Warlord, Wanderer and one player per match):
+
+| Game servers | Matches held within the targets | Moves per second at 32 matches | Compared with 1 server |
+|---|---|---|---|
+| 1 | 8 | 11.0 | 1.00x |
+| 2 | 16 | 20.7 | 1.88x |
+| 4 | 32 | 28.8 | 2.62x |
+
+"Within the targets" means:
+- player moves answered within 0.5 s, 95% of the time;
+- computer turns delayed by at most 1.5 s beyond their planned pause, 95% of the time;
+- every match keeping at least 75% of its normal pace, with no errors.
+
+Capacity doubles with each doubling of game servers.
+
+**Stress** (no pauses, cheap computer players):
+
+| Game servers | Moves per second at 64 matches | Response time, 95% of moves |
+|---|---|---|
+| 1 | 947 | 94 ms |
+| 2 | 1,434 | 83 ms |
+| 4 | 1,268 | 144 ms |
+
+Here the shared SQLite file is the limit, because it lets only one program save at a time. The diagnosis,
+with 4 workers:
+
+| Setup | Moves per second |
+|---|---|
+| Each worker with its own in-memory database | 3,665 |
+| One shared SQLite file | 1,160 |
+| One shared SQLite file with group commit | 1,541 |
+
+This is why the Docker version uses PostgreSQL.
+
+**Consistency and recovery:**
+- About 3,000 stored matches replayed exactly, with every state check matching.
+- No move was missing, repeated or out of order.
+- Hard-killing a game server lost no matches. Players were back in their matches on other servers after a
+  median of 4.6-4.7 seconds (at most 6.2 s): the 4-second lease plus the time to rebuild the match.
+
+**Problems the measurements found, and their fixes:**
+- **Two copies of a match:** saving moves blocked a worker under load, its heartbeats came late, and a
+  second copy of its matches started elsewhere. The database refused the stale copy's moves, so nothing
+  was corrupted. Fixed with the writer thread and the lease check before every save.
+- **Collapse with many Strategists:** all thinking at once on one worker dropped it from 6.4 to 0.6 moves
+  per second at 16 matches. Fixed with one thinking queue per worker.
+- **Slow replies to players while a Strategist thought:** 244 ms. Workers now switch to answering players
+  more often: 14 ms.
+- **Uneven placement:** every match started in the same second went to the same worker, so 4 workers
+  performed like 1. Fixed with power-of-two-choices placement.
+
+---
+
+## Working with the computer players
+
+The names used in commands are the technical ones:
+
+| In the game | In commands |
 |---|---|
 | Wanderer | `random` |
 | Warlord | `greedy` |
@@ -191,22 +456,366 @@ docker compose up -d --build
 | Tactician | `adaptive` |
 | Oracle | `learner` |
 
-### Common problems
+### Tournaments (computer vs computer)
 
-| Message | Fix |
+Tournaments do not need the server. Each agent plays every seat in turn; `--games` is how many games:
+```bash
+python -m hexquest.tournament --agents learner adaptive greedy --games 30 --workers 4
+```
+
+More examples:
+```bash
+python -m hexquest.tournament --agents greedy random --games 200
+```
+```bash
+python -m hexquest.tournament --agents planner greedy --games 40
+```
+```bash
+python -m hexquest.tournament --agents adaptive greedy random --games 90 --events
+```
+
+Options:
+- `--workers 4` uses four CPU cores. Check how many you have with `echo $NUMBER_OF_PROCESSORS`.
+- `--events` turns on the surprise events.
+- `--db data/tournament.db` saves every game so it can be replayed.
+- `--report reports/t.md` writes a results table.
+- The Strategist is slow, so use fewer games with it (about 40 gives a rough picture).
+
+To change the Strategist's strength, put the settings in quotes:
+```bash
+python -m hexquest.tournament --agents "planner:rollouts=30,horizon=3" greedy --games 60
+```
+
+**Reading a result** (one row per agent):
+
+| Column | Meaning |
 |---|---|
-| `No module named fastapi` / `hexquest` | You are not in `backend/`, or the environment is not active: there is no `(.venv)` at the start of the prompt. |
-| `Address already in use` | A server is already running (maybe the Docker one). Stop it, or start with `--port 8766` and change the address in the game's Settings. |
-| Lobby says the server is not reachable | Start the server (step 3) and click **Test** in the lobby. |
-| Docker command fails on a `/data/...` path in Git Bash | Put `MSYS_NO_PATHCONV=1` in front of the command. |
+| **win rate** and **95% CI** | How often the agent wins, and how reliable that is. If the interval includes the fair share (50% for two players), the difference could be luck: play more games. |
+| **margin** | Average score lead over the best opponent. |
+| **lat p50/p95 ms** | How long a typical decision takes (median / slow end). |
+| **fail** | Should be `0`. Anything else means an agent crashed or broke the rules. |
+
+### Retrain the Oracle (about 6 minutes)
+
+```bash
+python -m hexquest.learn.pipeline --games 3000 --runs 3 --eval-games 400
+```
+It does four things:
+1. Trains three independent runs.
+2. Tests each against the untrained version on games it never trained on.
+3. Records every version in `backend/models/registry.json` and writes a report to `backend/reports/`.
+4. Makes the best run the active Oracle only if its improvement is statistically supported.
+
+Restart the server afterwards so it loads the new version. For the downloadable game, rebuild the server
+(see [Building the downloadable game](#building-the-downloadable-game)).
+
+A damaged model file is detected (its fingerprint no longer matches) and refused: the Oracle then plays
+with the Warlord's judgement and shows as `fallback-greedy` in the Inspector.
 
 ---
 
-## More documentation
+## Saved matches and replays
 
-| File | Contents |
+Every match the server plays is saved, with every move, dice roll, surprise event and seat change, so it
+can be replayed exactly.
+
+List recent matches:
+```bash
+python -m hexquest.replay --list
+```
+
+Show one match move by move:
+```bash
+python -m hexquest.replay --show <match id>
+```
+
+Re-play every saved match and check that each one comes out exactly the same:
+```bash
+python -m hexquest.replay --verify-all
+```
+
+In the game: main menu > **Chronicles**.
+
+---
+
+## Operations: health, backups, recovery, updates
+
+**Health and checks**
+
+Health: `ok` must be true and `db` must be `"ok"`:
+```bash
+curl http://127.0.0.1:8765/health
+```
+
+Counters (matches, connections, moves):
+```bash
+curl http://127.0.0.1:8765/metrics
+```
+
+Database check (the SQLite file is intact and every finished match replays exactly):
+```bash
+python -m hexquest.ops check
+```
+
+After any start or update, run the smoke test against a running server. It checks health, plays a short
+match over the network and confirms it was saved. Exit code 1 means roll back:
+```bash
+python -m hexquest.ops smoke --url http://127.0.0.1:8765
+```
+
+**Backups** (SQLite; safe while the server is running). This writes a consistent copy into
+`backend/data/backups/` and keeps the newest 14:
+```bash
+python -m hexquest.ops backup --out data/backups --keep 14
+```
+Schedule it daily (Task Scheduler on Windows) and keep a copy on another drive.
+
+For the Docker version (PostgreSQL), back up:
+```bash
+docker compose exec postgres pg_dump -U hexquest hexquest > backup.sql
+```
+and restore, with the gateway, matchmaker and workers stopped:
+```bash
+docker compose exec -T postgres psql -U hexquest hexquest < backup.sql
+```
+
+**Restore a SQLite backup**
+1. Stop the server.
+2. Restore. The current file is kept as `hexquest.db.before-restore`:
+   ```bash
+   python -m hexquest.ops restore data/backups/hexquest-YYYYMMDD-HHMMSS.db --force
+   ```
+3. Run `python -m hexquest.ops check`, then start the server again.
+
+**Recovery after a crash or restart:** nothing needs to be done by hand.
+- Every accepted move is saved before it is announced, and a full snapshot is saved every round.
+- Running matches stay "running" in the database. When a player's game reconnects, the server rebuilds the
+  match from the last snapshot plus the moves after it, checks every state, and the match continues.
+- `python -m hexquest.replay --list` shows which matches would be resumed (status `running`).
+
+**Updates and rollback**
+- Update the code, restart, and run the smoke test.
+- If the smoke test fails, go back to the previous version of the code and restart. Saved data never
+  needs restoring for a code rollback, because database tables are only ever added, never changed.
+- If a release damaged data, restore the last backup.
+- With Docker: `docker compose up -d --build`. Workers are replaced one by one and their matches continue
+  on the others.
+
+**Oracle rollback:** every trained version stays listed in `backend/models/registry.json`. Copy an older
+version's file over `backend/models/learner_best.json` and restart.
+
+**Failure demonstrations**
+
+| Failure | How to trigger it | What happens |
+|---|---|---|
+| Player's network drops | Turn off Wi-Fi on the game's PC for about 10 s | "Reconnecting..." banner; the autopilot covers the seat; the board is restored on reconnect |
+| Server restart | Stop the server with Ctrl+C during a match and start it again | The game reconnects; the match is rebuilt from the saved moves and continues |
+| Game server crash (distributed) | End a worker process, or `docker kill` a worker container | Within about 4-6 s its matches continue on other workers; the game shows "moving your match" |
+| Matchmaker crash (distributed) | Stop and restart the matchmaker | Queued players stay in the queue; matching resumes |
+| Computer player failure | Built into the tests (crashing and slow agents) | The turn becomes Pass; after 5 failures the seat drops out |
+| Damaged Oracle file | Edit a number in `backend/models/learner_best.json` and restart | The Oracle is refused and plays as `fallback-greedy` |
+
+**Checking the Unity scripts compile** (Unity must be closed). Run this in PowerShell from the project
+folder; no `error CS` lines means every script compiles:
+```powershell
+& "C:\Program Files\Unity\Hub\Editor\6000.6.9f1\Editor\Unity.exe" -batchmode -quit -projectPath . -logFile unity-build.log; Select-String -Path unity-build.log -Pattern "error CS"
+```
+
+---
+
+## Building the downloadable game
+
+The downloadable game is a folder with:
+- `HexQuest.exe`: the game.
+- `Server/hexquest-server.exe`: the game server, with Python, every package and the trained Oracle inside.
+
+**How it behaves:**
+- When the game starts, it starts this server in the background (no window) and stops it when you quit.
+  If the game crashes, the server notices and stops itself too.
+- If a server is already running on the same address (the Python server, the cluster or Docker), the game
+  uses that one and starts nothing.
+- If Settings points at another computer, the game connects there and starts nothing.
+- If port 8765 is taken by something else, set the address in Settings to another port (for example
+  `ws://127.0.0.1:8766/ws`); the game then starts its server on that port.
+- The server writes its messages to `Server/server.log`.
+
+**Build it** (one command, about 5-10 minutes). Close the Unity editor first, because Unity cannot build a
+project that is open. From the project folder:
+```bash
+cd "/r/Hagat Mohema/26F/DIA/PROJECT/HEXQUEST"
+```
+```bash
+backend/.venv/Scripts/python tools/build_app.py
+```
+It does three things:
+1. Packs the server into `backend/dist/hexquest-server/`.
+2. Builds the game into `Build/HexQuest/` with the hex icon and copies the server next to it.
+3. Zips the game into `Build/HexQuest-Windows.zip` (about 75 MB) to send or unzip anywhere.
+
+Then play:
+```bash
+./Build/HexQuest/HexQuest.exe
+```
+
+Partial rebuilds:
+
+| Command | Use it when |
 |---|---|
-| `RUNNING.md` | Every command in more detail, and how to read tournament results. |
-| `RULES.md` | The exact rule numbers (version 1.1.0). |
-| `RUNBOOK.md` | Deployment, health checks, backups, restore, recovery and rollback. |
-| `GAP-STATUS.md` | What the proposal asked for and where each part is implemented and tested. |
+| `backend/.venv/Scripts/python tools/build_app.py --game-only` | Only Unity code changed (reuses the packed server) |
+| `backend/.venv/Scripts/python tools/build_app.py --server-only` | Only Python code changed (then rebuild the game, or copy `backend/dist/hexquest-server` to `Build/HexQuest/Server`) |
+| `backend/.venv/Scripts/python tools/build_app.py --no-zip` | Skip the zip |
+| Unity menu **HexQuest > Build Windows App** | The same game build from inside the editor (uses the last packed server) |
+| Unity menu **HexQuest > Apply App Icon** | Re-apply the icon after redrawing it |
+
+Redraw the icon (it is generated, not hand-drawn):
+```bash
+backend/.venv/Scripts/python tools/make_icon.py
+```
+
+Re-take the screenshots in this README. The game plays itself for about two minutes, saves the pictures
+into `images/` and closes:
+```bash
+./Build/HexQuest/HexQuest.exe -screenshots "R:/Hagat Mohema/26F/DIA/PROJECT/HEXQUEST/images"
+```
+
+The packed server runs every server command without Python, for example a whole cluster:
+```bash
+./Build/HexQuest/Server/hexquest-server.exe cluster up --workers 3
+```
+
+---
+
+## Reference
+
+### The rules in numbers (version 1.1.0)
+
+| Rule | Value |
+|---|---|
+| Board | Hex grid of radius 5 (91 hexes, default), 6 (127) or 7 (169) |
+| Players | 2-6, starting in the corners, taking turns in a fixed rotation, one action per turn |
+| Rounds | 40 by default (lobby: 20 / 30 / 40 / 60) |
+| Start | 20 coins, a home hex with 2 soldiers and a deposit of 4 |
+| Deposits | 30% of the other hexes have a deposit of 1-6; surges can raise it to at most 12 |
+| Move | To a neighbouring hex that is not blocked and has no other hero on it |
+| Claim | 10 coins: an empty, unblocked hex next to your land, with 1 soldier |
+| Reinforce | 6 coins: +1 soldier on one of your hexes, at most 9 |
+| Attack | From your hex with at least 2 soldiers into a neighbouring enemy hex. Each side rolls one die per soldier; the higher total wins and ties go to the defender. **Win:** the hex is yours with (attackers - 1) soldiers, and the source keeps 1. **Loss:** the source loses 1 soldier (minimum 1). |
+| Gather | 2 + 2 x your gather level + the deposit of the hex your hero stands on |
+| Upgrade | 16 + 12 x current level coins; at most level 3 |
+| Pass | Always allowed |
+| Score | 20 per hex owned + 1 per coin left; ties go to the player with more land |
+| Surprise events (each round, hidden until they happen) | Resource shift 15% (deposits within 2 hexes of a random hex change by 4 up or down); blocked hexes 10% (3 hexes impassable for 3 rounds, never under a hero); dropout 0% by default (2% in event experiments; never below two players) |
+| A player who drops out | Their hexes stay on the board: they can be attacked but are never reinforced |
+
+Changing any of these numbers means changing the rules version. Saved matches keep the rules they were
+played with, so they still replay, and Oracle versions trained on older rules are marked out of date.
+
+### Timing and failure settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| Computer player thinking pause | 1.2 s | A little longer after an attack, so the dice and captions finish first |
+| Computer player time limit | 5 s | Over 7.5 s, a crash or an illegal move becomes Pass; 5 failures and the seat drops out |
+| Player turn timer | Lobby: off / 30 / 60 / 120 s | When time runs out, the turn is passed |
+| Missed turns before the autopilot | 3 | Then the autopilot plays, or the seat drops out (lobby "If I drop" setting) |
+| Disconnect policy | Autopilot (Warlord) | Alternative "pass": wait 20 s each turn, then pass |
+| Seat changes | Between turns only | Refused while that seat's computer player is thinking |
+| Game server lease | 4 s, renewed every 1 s | How long a crashed worker's matches wait before moving |
+
+### Ports and addresses
+
+| Port | Used by |
+|---|---|
+| 8765 | The single server, or the cluster's first gateway (only one of them at a time) |
+| 8766 and up | More gateways (`--gateways`) |
+| 9101 and up | Game servers in the cluster |
+| 6390 | The built-in Redis stand-in of `cluster up` |
+| 6379 / 5432 | Redis / PostgreSQL in Docker |
+
+### Server addresses (HTTP)
+
+| Address | What it returns |
+|---|---|
+| `/health` | Whether the server (and its database, Redis and workers) is working |
+| `/metrics` | Counters: matches, connections, moves, failovers, matchmaking |
+| `/cluster` | (gateway) Workers, their load, which worker runs which match, the queue |
+| `/agents`, `/models`, `/training/curve` | Computer players, Oracle versions, the Oracle's training curve |
+| `/matches`, `/matches/<id>`, `/matches/<id>/replay` | Saved matches, one match in full, a match prepared for replay |
+| `ws://.../ws` | The game connection |
+
+### Environment variables
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `HEXQUEST_DB` | Match database: a SQLite file or a `postgresql://` address | `backend/data/hexquest.db` |
+| `HEXQUEST_REDIS` | Redis address for the distributed server | `redis://127.0.0.1:6379/0` |
+| `HEXQUEST_AGENT_DELAY` | Computer player thinking pause in seconds | 1.2 |
+| `HEXQUEST_AGENT_THREADS` | Computer players thinking at once per game server | 1 |
+| `HEXQUEST_WORKER_URL` | How gateways reach a game server | `ws://<its own address>:<port>/ws` |
+| `HEXQUEST_WORKER_CAPACITY` | Most matches per game server | 50 |
+| `HEXQUEST_LOG_LEVEL` | Log detail | INFO |
+
+### Project layout
+
+| Folder | Contents |
+|---|---|
+| `Assets/` | The Unity game: scripts, art, sounds, the icon |
+| `backend/hexquest/` | The game rules, computer players, server, distributed server, tools |
+| `backend/tests/` | Automated tests |
+| `backend/models/` | The trained Oracle and its version registry |
+| `backend/data/` | Saved matches (not in Git) |
+| `backend/reports/` | Tournament, training and performance reports |
+| `tools/` | Build script, icon and art generators |
+| `images/` | The screenshots in this README |
+| `Build/` | The built downloadable game (not in Git) |
+
+---
+
+## What the project covers
+
+The same game serves two projects: intelligent agents and distributed systems.
+
+**Intelligent agents**
+
+| Requirement | How it is met |
+|---|---|
+| Several kinds of computer players | Wanderer (random), Warlord (one-step lookahead), Strategist (Monte Carlo planning), Tactician (adapts to each rival during the match), Oracle (learned by self-play) |
+| Fair play | Every computer player sees only what a human sees; dice and events are hidden until they happen; a time limit per decision |
+| Training and evaluation | One command trains several runs, compares them on unseen games with confidence intervals, records every version and deploys only a real improvement |
+| A learning environment | A standard turn-by-turn environment with action masks on the same rules, for training other agents |
+| Reproducible experiments | Seeded matches; every move saved; every match replays exactly; tournaments report win rates with confidence intervals |
+| Agent Inspector | Each decision's candidates and values, thinking time and the Oracle's training curve |
+| Humans and agents together | Any seat human or computer; take over and hand back mid-match; autopilot for absent players; advisor for assisted play |
+
+**Distributed systems**
+
+| Requirement | How it is met |
+|---|---|
+| Authoritative multiplayer server | One copy of each match, moves applied one at a time, saved before they are announced |
+| State synchronisation and turn management | Versioned updates, snapshots after reconnects, stale or duplicate moves refused |
+| Matchmaking for 2-6 players | Find a Match, computer players filling empty seats, placement on the least busy worker |
+| Matches spread over several workers | Leases in Redis, heartbeats, the gateway routing players to the right worker |
+| Persistence, reconnection, failure recovery | Snapshots plus the move log in PostgreSQL; failover to another worker; self-fencing and database fencing; standby matchmaker |
+| Deployment as separate containers | Docker Compose with Redis, PostgreSQL, gateway, matchmaker and a scalable number of workers |
+| Performance evaluation, one worker vs several | The capacity and stress experiments above: response time, throughput, match capacity and recovery time |
+
+Testing: 99 automated tests, covering the rules, every agent, saving and replay, the server protocol, seat
+control, reconnects, matchmaking and a real crash of a game server in the middle of a match. A further 2
+tests need PostgreSQL. On every push, GitHub Actions also runs the PostgreSQL tests, the Docker build, the
+full Docker deployment, and a test that kills a worker container under load.
+
+---
+
+## Common problems
+
+| Message | Fix |
+|---|---|
+| `No module named fastapi` / `hexquest` | You are not in `backend`, or the environment is not active (no `(.venv)` at the start of the prompt). |
+| `No module named redis` / `psycopg` / `fakeredis` | Run the `pip install` command from [Setting up the project](#setting-up-the-project) again. |
+| `Address already in use` | A server is already running (maybe the cluster, Docker or `HexQuest.exe`). Stop it, or start with `--port 8766` and change the address in the game's Settings. |
+| `the cluster did not become healthy` | A port it needs (8765, 9101 and up, 6390) is taken, usually by the single server still running. Stop it, or pass `--port` / `--worker-port`. |
+| The lobby says the server is not reachable | Start the server and click **Test** in the lobby. With `HexQuest.exe`, look in `Build/HexQuest/Server/server.log`. |
+| `tools/build_app.py`: Unity build failed | Close the Unity editor and run it again. The full log is `Build/unity-build.log`. |
+| Windows warns about `HexQuest.exe` | The files are not digitally signed: choose **More info > Run anyway**. |
+| A Docker command fails on a `/data/...` path in Git Bash | Put `MSYS_NO_PATHCONV=1` in front of the command. |
+| The game stutters during a tournament | Tournaments use a lot of CPU; wait for it to finish. |
