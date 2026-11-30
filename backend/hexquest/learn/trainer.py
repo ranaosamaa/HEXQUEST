@@ -132,6 +132,20 @@ def play_training_game(agents, learner_seats, seed, rules: RulesConfig):
 
 # ----------------------------------------------------------------------------- main loop
 
+def _portable(cfg: dict) -> dict:
+    """Paths relative to the backend folder, so saved configs never contain the machine's own folders."""
+    backend = Path(__file__).resolve().parents[2]
+    out = dict(cfg)
+    for key in ("out_dir", "init_path"):
+        v = out.get(key)
+        if v:
+            try:
+                out[key] = Path(v).resolve().relative_to(backend).as_posix()
+            except ValueError:
+                out[key] = Path(v).name
+    return out
+
+
 def train(cfg: TrainConfig, log=print):
     rng = random.Random(cfg.seed)
     rules = RulesConfig(**cfg.rules)
@@ -208,7 +222,7 @@ def train(cfg: TrainConfig, log=print):
         wr.writeheader()
         wr.writerows(history)
     with open(out / "training_config.json", "w") as f:
-        json.dump(asdict(cfg), f, indent=1)
+        json.dump(_portable(asdict(cfg)), f, indent=1)
 
     log("\nweights  (initial -> best)")
     for name, a, b in zip(FEATURE_NAMES, w0, best_w):

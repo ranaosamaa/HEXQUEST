@@ -128,12 +128,14 @@ captions and in the Agent Inspector. A second copy of the same opponent gets a n
 
 ## Quick start: the downloadable game
 
-If the game has been built (see [Building the downloadable game](#building-the-downloadable-game)), it is a
-folder with `HexQuest.exe`. No Unity, Python or other installs are needed to play.
+The downloadable game is a folder with `HexQuest.exe`; no Unity, Python or other installs are needed to
+**play** it. This repository does not include it (the `Build/` folder is not committed), so it has to be
+built once with one command: follow [Setting up the project](#setting-up-the-project), then
+[Building the downloadable game](#building-the-downloadable-game). After that:
 
-1. Unzip `HexQuest-Windows.zip` anywhere, or use the `Build/HexQuest/` folder inside the project.
-2. Double-click `HexQuest.exe`.
-3. Click **Begin Quest**, choose the opponents, then **Start Quest**.
+1. Double-click `Build/HexQuest/HexQuest.exe`, or unzip `Build/HexQuest-Windows.zip` anywhere (for example
+   on another PC) and double-click `HexQuest.exe` there.
+2. Click **Begin Quest**, choose the opponents, then **Start Quest**.
 
 The game starts its own server in the background and stops it when you quit. It saves matches in the
 project's `backend/data/` folder when the game folder is inside the project, otherwise in a `data` folder
@@ -150,6 +152,11 @@ access; allowing private networks is only needed to play with friends on other P
 All commands below are for **Git Bash**. Commands that start with `python -m hexquest` run from the
 `backend` folder with the Python environment active.
 
+**About paths:** `<your-folder>` stands for the folder that contains your copy of `HEXQUEST`, written the Git
+Bash way: drive letter in lower case after a slash, forward slashes, and quotes if it contains spaces. For
+example, if the project is in `C:\Users\Sam\Documents\HEXQUEST`, then `<your-folder>` is
+`/c/Users/Sam/Documents`.
+
 ### Install once per PC
 
 | Program | Notes |
@@ -159,11 +166,22 @@ All commands below are for **Git Bash**. Commands that start with `python -m hex
 | Git for Windows | Gives you Git Bash. |
 | Docker Desktop | Optional. Only needed for the Docker version of the distributed server. |
 
+### Get the project
+
+Download it with Git into a folder of your choice. This creates a `HEXQUEST` folder there:
+```bash
+cd "<your-folder>"
+```
+```bash
+git clone <repository-url> HEXQUEST
+```
+(Or download the repository as a ZIP from its web page and unzip it into `<your-folder>`.)
+
 ### Install the Python packages (once per copy of the project)
 
 Go to the backend folder:
 ```bash
-cd "/r/Hagat Mohema/26F/DIA/PROJECT/HEXQUEST/backend"
+cd "<your-folder>/HEXQUEST/backend"
 ```
 
 Create the environment (skip this if `.venv` already exists):
@@ -639,25 +657,43 @@ The downloadable game is a folder with:
   `ws://127.0.0.1:8766/ws`); the game then starts its server on that port.
 - The server writes its messages to `Server/server.log`.
 
-**Build it** (one command, about 5-10 minutes). Close the Unity editor first, because Unity cannot build a
-project that is open. From the project folder:
-```bash
-cd "/r/Hagat Mohema/26F/DIA/PROJECT/HEXQUEST"
-```
-```bash
-backend/.venv/Scripts/python tools/build_app.py
-```
-It does three things:
-1. Packs the server into `backend/dist/hexquest-server/`.
-2. Builds the game into `Build/HexQuest/` with the hex icon and copies the server next to it.
-3. Zips the game into `Build/HexQuest-Windows.zip` (about 75 MB) to send or unzip anywhere.
+### Before the first build
 
-Then play:
-```bash
-./Build/HexQuest/HexQuest.exe
-```
+| Needed | How to check |
+|---|---|
+| The Python environment with all packages, including the packaging tool PyInstaller | Done by [Setting up the project](#setting-up-the-project) (`requirements-dev.txt` includes PyInstaller). `backend/.venv/Scripts/python -m PyInstaller --version` prints a version. |
+| Unity **6000.6.9f1** with **Windows Build Support** | Unity Hub > Installs > 6000.6.9f1 > the gear icon > Add modules > Windows Build Support (Mono). Installed in the default place (`C:\Program Files\Unity\Hub\Editor\6000.6.9f1`), it is found automatically; otherwise add `--unity "<path to Unity.exe>"` to the build command. |
+| The Unity editor is closed | Unity cannot build a project that is open in the editor. |
 
-Partial rebuilds:
+You do not need to open the project in Unity first: the build imports it by itself. The very first build
+therefore takes longer (Unity prepares its `Library` folder, about 5-15 minutes); later builds take a few
+minutes.
+
+### Build it
+
+1. Open Git Bash in the project folder:
+   ```bash
+   cd "<your-folder>/HEXQUEST"
+   ```
+2. Run the build (this one command does the whole build):
+   ```bash
+   backend/.venv/Scripts/python tools/build_app.py
+   ```
+3. Wait until it prints `Done.` It shows each step as it goes:
+   - `server bundled: ...`: the server, Python and the Oracle are packed into `backend/dist/hexquest-server/`.
+   - `game built: ...`: Unity built the game into `Build/HexQuest/`, with the hex icon, and copied the
+     server next to it into `Build/HexQuest/Server/`.
+   - `zip: ...`: everything was zipped into `Build/HexQuest-Windows.zip` (about 75 MB), ready to copy or send.
+4. Play:
+   ```bash
+   ./Build/HexQuest/HexQuest.exe
+   ```
+   Or open the `Build/HexQuest` folder in File Explorer and double-click `HexQuest.exe`.
+
+If something fails, the message says which step. The full Unity log is `Build/unity-build.log`.
+`Build/` and `backend/dist/` exist only on your PC; they are not part of the repository.
+
+### Rebuilding after changes
 
 | Command | Use it when |
 |---|---|
@@ -672,10 +708,10 @@ Redraw the icon (it is generated, not hand-drawn):
 backend/.venv/Scripts/python tools/make_icon.py
 ```
 
-Re-take the screenshots in this README. The game plays itself for about two minutes, saves the pictures
-into `images/` and closes:
+Re-take the screenshots in this README. Run this from the project folder; the game plays itself for about two
+minutes, saves the pictures into `images/` and closes:
 ```bash
-./Build/HexQuest/HexQuest.exe -screenshots "R:/Hagat Mohema/26F/DIA/PROJECT/HEXQUEST/images"
+./Build/HexQuest/HexQuest.exe -screenshots "$PWD/images"
 ```
 
 The packed server runs every server command without Python, for example a whole cluster:
