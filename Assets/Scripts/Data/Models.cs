@@ -59,6 +59,7 @@ namespace HexQuest
     public class StateMessage
     {
         public string type = "STATE";
+        public string performative;     // FIPA-ACL speech act: "inform"
         public int protocol_version = 2;
         public string match_id;
         public int turn_id;
@@ -105,6 +106,7 @@ namespace HexQuest
     public class ActionRequest
     {
         public string type = "ACTION";
+        public string performative = "request";   // FIPA-ACL speech act
         public string match_id;
         public int turn_id;
         public int player_id;
@@ -136,6 +138,7 @@ namespace HexQuest
         public string actor_type;   // human / agent / autopilot / system
         public int seq;
         public string request_id;
+        public string performative; // FIPA-ACL: "agree" (accepted) or "refuse" (rejected)
     }
 
     [Serializable]
@@ -212,6 +215,9 @@ namespace HexQuest
         public string summary;
         public List<DecisionCandidate> candidates = new List<DecisionCandidate>();
         public List<KeyValue> details = new List<KeyValue>();
+        public string agent_type;     // e.g. "Learning agent" (agent taxonomy)
+        public string architecture;   // e.g. "BDI (beliefs, desires, intentions)"
+        public string agent_note;     // one line: how that type shows in this agent
     }
 
     [Serializable]
@@ -233,7 +239,7 @@ namespace HexQuest
         public int map_seed = 12345;
 
         // Controller for seat 2, 3, ... (seat 1 is you). "human" = an open seat another player can join.
-        // Agent examples: "planner", "greedy", "random", "adaptive", "learner", "planner:rollouts=50,horizon=4"
+        // Agent examples: "planner", "greedy", "random", "reactive", "adaptive", "learner", "planner:rollouts=50,horizon=4"
         public List<string> agents = new List<string> { "planner", "greedy", "random", "greedy", "random" };
 
         public float human_turn_seconds = 60f;       // 0 = no time limit
@@ -317,5 +323,40 @@ namespace HexQuest
     {
         public string model_id;
         public List<CurvePoint> points = new List<CurvePoint>();
+    }
+
+    [Serializable]
+    public class HallOfFameEntry
+    {
+        public string name;
+        public int wins;
+        public int games;
+        public float win_rate;
+    }
+
+    /// <summary>GET /halloffame: the merged CRDT leaderboard (wins per champion across every server).</summary>
+    [Serializable]
+    public class HallOfFamePayload
+    {
+        public List<HallOfFameEntry> leaders = new List<HallOfFameEntry>();
+        public List<string> replicas = new List<string>();
+    }
+
+    [Serializable]
+    public class RulebookSource
+    {
+        public string section;
+        public float score;
+    }
+
+    /// <summary>GET /rules/ask?q=...: retrieval-augmented answer from the rulebook, with its sources.</summary>
+    [Serializable]
+    public class RulebookAnswer
+    {
+        public string question;
+        public string answer;
+        public bool found;
+        public string mode;
+        public List<RulebookSource> sources = new List<RulebookSource>();
     }
 }

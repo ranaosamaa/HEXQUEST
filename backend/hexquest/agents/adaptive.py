@@ -21,6 +21,20 @@ behaviour. The profile then reshapes the Greedy evaluator's weights:
 
 and adds small action biases: attacks against the leading opponent or an abandoned seat get a bonus,
 and attacks against the seat that keeps attacking it (retaliation) get a bonus when it is stronger.
+
+BDI view (belief-desire-intention, the practical-reasoning architecture of the course):
+
+    beliefs      the opponent profile above (revised every turn by observe(): belief revision)
+    desires      options generated from the beliefs, each with a strength:
+                 defend, retaliate, expand, enrich, exploit (a seat dropped out), grow (the default)
+    intention    the desire the agent COMMITS to. It is kept while it stays relevant (its strength is at
+                 least half of the strongest desire) for up to COMMIT_TURNS turns; it is reconsidered
+                 early when the world changes in a way that matters (I was hit, a seat dropped out, a
+                 deposit shifted). This is a bounded "single-minded" commitment: not so bold that it
+                 ignores an attack, not so cautious that it changes its mind every turn.
+    means-ends   the intention selects the plan: it emphasises the evaluator features that serve it
+                 (defend -> garrison / exposed borders, expand -> claimable land, ...) on top of the
+                 belief-driven re-weighting, and the one-step lookahead then picks the concrete action.
 """
 from .features import DEFAULT_WEIGHTS, FEATURE_NAMES
 from .greedy import GreedyAgent
@@ -28,6 +42,18 @@ from ..rules import ATTACK, MOVE
 
 IDX = {n: i for i, n in enumerate(FEATURE_NAMES)}
 DECAY = 0.7          # EMA factor per observed turn: ~3 turns of memory
+COMMIT_TURNS = 4     # an intention is kept at most this many turns before it is reconsidered
+EMPHASIS = 0.35      # how strongly the committed intention boosts the features that serve it
+
+# means-ends: which evaluator features each intention emphasises
+PLANS = {
+    "defend": ("garrison", "exposed"),
+    "retaliate": ("attack_options", "garrison"),
+    "expand": ("expandable", "cell_lead"),
+    "enrich": ("income_here", "owned_deposit"),
+    "exploit": ("attack_options", "cell_lead"),
+    "grow": ("upgrade_early", "cell_share"),
+}
 
 
 class AdaptiveAgent(GreedyAgent):
@@ -49,6 +75,9 @@ class AdaptiveAgent(GreedyAgent):
         self.dropped = set()
         self.events = {"shifts": 0, "blocks": 0, "dropouts": 0}
         self.profile = {}
+        self.desires = {}
+        self.intention = None         # (name, turns held)
+        self.world_changed = False    # set by observe() when something relevant happened
 
     def reset(self, match_info):
         super().reset(match_info)
@@ -103,6 +132,8 @@ class AdaptiveAgent(GreedyAgent):
         if any(obs.blocked_until[c] > obs.round and prev.blocked_until[c] <= prev.round for c in range(obs.board.n)):
             self.events["blocks"] += 1
 
+        shifted = any(obs.deposit[c] != prev.deposit[c] for c in range(obs.board.n))
+        self.world_changed = bool(hit_me) or any(prev.active[q] and not obs.active[q] for q in range(obs.n)) or shifted
         self.threat = DECAY * self.threat + (1 - DECAY) * hit_me
         self.expansion = DECAY * self.expansion + (1 - DECAY) * sum(claims.values())
         leader = obs.leader[seat]
@@ -138,6 +169,52 @@ class AdaptiveAgent(GreedyAgent):
             "opponents": {q: {k2: round(v, 2) for k2, v in st.items()} for q, st in self.opp.items()},
         }
 
+    # ------------------------------------------------------------------ BDI deliberation
+
+    def generate_desires(self, obs, seat):
+        """Options and how strongly the current beliefs support each one."""
+        p = self.profile
+        progress = (obs.round - 1) / obs.cfg.rounds
+        free = sum(1 for c in range(obs.board.n) if obs.owner[c] == -1)
+        return {
+            "defend": round(2.0 * p.get("threat", 0.0), 3),
+            "retaliate": round(1.5 * p.get("threat", 0.0) if p.get("main_attacker") is not None else 0.0, 3),
+            "expand": round(0.25 * p.get("expansion", 0.0) + 0.4 * free / obs.board.n + 0.3 * p.get("quiet", False), 3),
+            "enrich": round(1.0 * p.get("income_drop", 0.0), 3),
+            "exploit": round(0.8 if p.get("dropped") else 0.0, 3),
+            "grow": round(0.3 * (1.0 - progress), 3),
+        }
+
+    def deliberate(self, obs, seat):
+        """Filter the desires into one committed intention and apply its plan to the weights."""
+        self.desires = self.generate_desires(obs, seat)
+        strongest = max(self.desires, key=lambda d: (self.desires[d], d))
+        name, held = self.intention or (None, 0)
+        keep = (name is not None and held < COMMIT_TURNS and not self.world_changed
+                and self.desires.get(name, 0.0) >= 0.5 * self.desires[strongest] and self.desires[name] > 0)
+        if keep:
+            self.intention = (name, held + 1)
+            reason = "committed"
+        else:
+            reason = ("world changed" if self.world_changed and name else
+                      "commitment expired" if name and held >= COMMIT_TURNS else
+                      "first deliberation" if name is None else "no longer relevant")
+            self.intention = (strongest, 1)
+        self.world_changed = False
+        w = list(self.weights)
+        for feat in PLANS[self.intention[0]]:
+            w[IDX[feat]] *= 1 + EMPHASIS          # negative weights (exposed) grow more negative: more caution
+        self.weights = tuple(w)
+        top = sorted(self.desires.items(), key=lambda kv: kv[1], reverse=True)[:3]
+        return {"architecture": "BDI (practical reasoning)",
+                "beliefs": {"threat": self.profile.get("threat", 0.0), "expansion": self.profile.get("expansion", 0.0),
+                            "income_drop": self.profile.get("income_drop", 0.0),
+                            "main_attacker": self.profile.get("main_attacker"),
+                            "dropped": self.profile.get("dropped", [])},
+                "desires": [f"{d} {v:.2f}" for d, v in top],
+                "intention": f"{self.intention[0]} (turn {self.intention[1]} of {COMMIT_TURNS})",
+                "reconsidered": reason if reason != "committed" else "no"}
+
     def action_bias(self, obs, seat, action):
         if action[0] == ATTACK:
             target = obs.owner[action[2]]
@@ -156,9 +233,11 @@ class AdaptiveAgent(GreedyAgent):
         return 0.0
 
     def choose(self, obs, seat, legal, deadline):
-        self.observe(obs, seat)
-        self.adapt(obs, seat)
+        self.observe(obs, seat)                    # belief revision
+        self.adapt(obs, seat)                      # beliefs -> base re-weighting
+        bdi = self.deliberate(obs, seat)           # desires -> intention -> plan emphasis
         action = super().choose(obs, seat, legal, deadline)
+        self.last_trace["bdi"] = bdi
         self.last_trace["profile"] = self.profile
         self.last_trace["weights"] = {n: round(w, 3) for n, w in zip(FEATURE_NAMES, self.weights)
                                       if abs(w - DEFAULT_WEIGHTS[IDX[n]]) > 1e-6}

@@ -174,6 +174,12 @@ namespace HexQuest
             Go(() => ShowReplayListNow());
             yield return Wait(4f);
             yield return Shot(dir, "07_chronicles");
+
+            PushOverlay(howTo);
+            yield return Wait(1f);
+            howTo.AskOnLastPage("What happens if my attack fails?");
+            yield return Wait(3f);
+            yield return Shot(dir, "08_ask_the_rulebook");
             yield return Wait(1f);
             Application.Quit();
         }
@@ -249,6 +255,7 @@ namespace HexQuest
 
             replayList.BackClicked = () => Go(() => { replayList.Close(0f); menu.Open(); bg.SetDim(0f); });
             replayList.FetchList = done => StartCoroutine(GetJson<MatchList>("/matches?limit=80", done));
+            replayList.FetchHall = done => StartCoroutine(GetJson<HallOfFamePayload>("/halloffame", done));
             replayList.MatchChosen = LoadReplay;
             replayBar.ExitClicked = () => Go(() => { ShowReplayListNow(); });
 
@@ -265,6 +272,11 @@ namespace HexQuest
             };
 
             howTo.CloseClicked = () => howTo.Close();
+            howTo.AskRulebook = (q, done) =>
+            {
+                if (UserSettings.UseMock) { done(null, "offline mode"); return; }
+                StartCoroutine(GetJson<RulebookAnswer>("/rules/ask?q=" + UnityWebRequest.EscapeURL(q), done));
+            };
             settings.CloseClicked = () => settings.Close();
 
             pause.ResumeClicked = ClosePause;

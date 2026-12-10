@@ -10,6 +10,7 @@ Every match keeps enough to be reproduced and audited:
     seat_changes    takeover / handback / disconnect autopilot, accepted or refused
     agent_decisions agent traces (values, candidates, rollouts) for the inspector and audits
     snapshots       canonical state every round, used for restart recovery and integrity checks
+    applied_requests  client request id -> the seq it produced (exactly-once moves, see below)
     players         pseudonymous identities (client id + display name, nothing personal)
 
 The engine is deterministic, so seed + rules + action list reproduce a match exactly;
@@ -26,6 +27,13 @@ and the placeholder style are translated for PostgreSQL.
 The primary key (match_id, seq) of `actions` is also the last line of defence against two workers running
 the same match after a network partition: only one of them can commit a given seq, the other one gets an
 integrity error, fails closed and pauses its copy.
+
+RPC semantics for player moves: a client may resend an ACTION when it does not see the answer (lost reply,
+gateway failover, reconnect). Each ACTION carries a request id; the id is stored in applied_requests in the
+SAME transaction as the action itself, and its primary key (match_id, request_id) rejects a second copy. A
+worker that takes over a match after a crash reloads these ids, so duplicate suppression survives failover:
+at-most-once execution, and with the client retrying until it sees a reply (or the next STATE), every move
+takes effect exactly once.
 """
 import json
 import os
@@ -121,6 +129,12 @@ CREATE TABLE IF NOT EXISTS agent_decisions (
 CREATE TABLE IF NOT EXISTS snapshots (
     match_id TEXT, seq INTEGER, round INTEGER, state_hash TEXT, state TEXT,
     PRIMARY KEY (match_id, seq));
+CREATE TABLE IF NOT EXISTS applied_requests (
+    match_id TEXT, request_id TEXT, seq INTEGER, created_at REAL,
+    PRIMARY KEY (match_id, request_id));
+CREATE TABLE IF NOT EXISTS crdt_state (
+    name TEXT, replica TEXT, state TEXT, updated_at REAL,
+    PRIMARY KEY (name, replica));
 CREATE INDEX IF NOT EXISTS idx_matches_started ON matches (started_at);
 """
 
@@ -129,8 +143,9 @@ class MatchStore:
     """Thin, thread-safe wrapper around one database connection. Every write commits before returning,
     so callers can acknowledge an action only after it is durable."""
 
-    def __init__(self, path: str = DEFAULT_DB):
+    def __init__(self, path: str = DEFAULT_DB, read_only: bool = False):
         self.path = str(path)
+        self.read_only = read_only            # a hot-standby replica: never create the schema or write
         self.kind = "postgres" if is_postgres(self.path) else "sqlite"
         self._lock = threading.RLock()
         self._depth = 0                       # nested units of work commit once, at the outermost level
@@ -141,6 +156,8 @@ class MatchStore:
             import psycopg                          # only needed for the distributed deployment
             from psycopg.rows import dict_row
             self.db = psycopg.connect(self.path, autocommit=True, row_factory=dict_row, connect_timeout=10)
+            if self.read_only:
+                return
             for attempt in range(5):
                 try:                                # several services may create the schema at the same moment
                     with self.db.transaction():
@@ -156,6 +173,8 @@ class MatchStore:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
         self.db.row_factory = sqlite3.Row
+        if self.read_only:
+            return
         if self.path != ":memory:":
             self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
@@ -284,7 +303,7 @@ class MatchStore:
     def log_action(self, match_id: str, seq: int, s_after: GameState, turn: int, round_: int, seat: int,
                    action: tuple, actor_type: str, controller_id: str = "", model_version: str = "",
                    failure: Optional[str] = None, info=None, latency: float = 0.0,
-                   trace: Optional[dict] = None) -> None:
+                   trace: Optional[dict] = None, request_id: str = "") -> None:
         atype, src, dst = action
         roll_a, roll_b, won = info if info else (0, 0, False)
         with self._tx():
@@ -293,6 +312,8 @@ class MatchStore:
                 (match_id, seq, turn, round_, seat, actor_type, controller_id, model_version, atype, src, dst,
                  failure, roll_a, roll_b, 1 if won else 0, s_after.steps, state_hash(s_after),
                  round(latency * 1000.0, 3), time.time()))
+            if request_id:                  # same transaction: the move and its request id commit together
+                self._exec("INSERT INTO applied_requests VALUES (?,?,?,?)", (match_id, request_id, seq, time.time()))
             if trace:
                 self._exec("INSERT INTO agent_decisions VALUES (?,?,?,?,?) ON CONFLICT(match_id, seq) DO UPDATE SET"
                            " seat=excluded.seat, agent=excluded.agent, trace=excluded.trace",
@@ -382,9 +403,143 @@ class MatchStore:
             r["trace"] = json.loads(r["trace"])
         return rows
 
+    def applied_requests(self, match_id: str) -> dict:
+        """request id -> seq of every client request that changed this match (exactly-once moves)."""
+        return {r["request_id"]: r["seq"] for r in
+                self._rows("SELECT request_id, seq FROM applied_requests WHERE match_id=?", (match_id,))}
+
+    # ------------------------------------------------------------------ replicated data types
+
+    def save_crdt(self, name: str, replica: str, state: dict) -> None:
+        self._write("INSERT INTO crdt_state VALUES (?,?,?,?) ON CONFLICT(name, replica) DO UPDATE SET"
+                    " state=excluded.state, updated_at=excluded.updated_at",
+                    (name, replica, json.dumps(state), time.time()))
+
+    def load_crdt(self, name: str) -> List[dict]:
+        """Every replica's last saved state of one CRDT (the caller merges them)."""
+        return [json.loads(r["state"]) for r in
+                self._rows("SELECT state FROM crdt_state WHERE name=?", (name,))]
+
     def last_snapshot(self, match_id: str) -> Optional[dict]:
         rows = self._rows("SELECT * FROM snapshots WHERE match_id=? ORDER BY seq DESC LIMIT 1", (match_id,))
         return rows[0] if rows else None
+
+
+# ---------------------------------------------------------------------------- read replica
+
+LIST_METHODS = ("list_matches", "load_crdt")
+MATCH_METHODS = ("get_match", "seats", "actions", "events", "seat_changes", "rejections", "decisions",
+                 "last_snapshot", "applied_requests")
+
+
+class ReplicaReads:
+    """Read-only views (Chronicles, replays, match details, Hall of Fame) served from a HOT STANDBY.
+
+    PostgreSQL streams the primary's write-ahead log to the standby (asynchronous replication, see
+    docker-compose.yml), so the standby is a few milliseconds behind. That is fine for the history pages,
+    and it moves read load off the primary that every game worker writes to. Consistency rules:
+
+        * every write still goes to the primary (this object exposes no write methods)
+        * lists (Chronicles, Hall of Fame) come from the replica: they may miss the last few milliseconds
+          of results (eventual consistency)
+        * one match is read from the replica only when the replica already shows it FINISHED. The WAL is
+          replayed in commit order, so a replica that has the "finished" row also has every action logged
+          before it: the replay is complete and cannot change any more. A running match, or one the
+          replica has not seen yet (a player opening the replay of the match they just finished), is read
+          from the primary, so players always read their own writes.
+        * if the replica is down or errors, reads fall back to the primary (availability over freshness)
+
+    Game workers, recovery and the matchmaker never use this: they need the latest state."""
+
+    def __init__(self, primary: "MatchStore", replica_location: str):
+        self.primary = primary
+        self.location = replica_location
+        self.counters = {"replica_reads": 0, "primary_reads": 0, "replica_errors": 0}
+        self._final: set = set()                      # matches the replica holds completely
+        self.replica: Optional[MatchStore] = None
+        self._next_try = 0.0
+        self._connect_replica()
+
+    def _connect_replica(self) -> None:
+        """(Re)connect to the standby; while it is unreachable, retry at most every 10 s (the gateway may
+        start before the standby has finished cloning the primary)."""
+        if self.replica is not None or time.monotonic() < self._next_try:
+            return
+        try:
+            self.replica = MatchStore(self.location, read_only=True)
+        except Exception:
+            self.replica = None
+            self._next_try = time.monotonic() + 10.0
+
+    @property
+    def kind(self) -> str:
+        return self.primary.kind
+
+    @property
+    def path(self) -> str:
+        return self.primary.path
+
+    def _source(self, match_id: Optional[str] = None) -> "MatchStore":
+        self._connect_replica()
+        if self.replica is None:
+            return self.primary
+        if match_id is None or match_id in self._final:
+            return self.replica
+        try:
+            rows = self.replica._rows("SELECT status FROM matches WHERE id=?", (match_id,))
+        except Exception:
+            self.counters["replica_errors"] += 1
+            return self.primary
+        if rows and rows[0]["status"] not in ("running", None):
+            self._final.add(match_id)
+            return self.replica
+        return self.primary
+
+    def _read(self, name: str, *args, **kw):
+        src = self._source(args[0] if name in MATCH_METHODS and args else None)
+        try:
+            out = getattr(src, name)(*args, **kw)
+            self.counters["replica_reads" if src is self.replica else "primary_reads"] += 1
+            return out
+        except Exception:
+            if src is self.primary:
+                raise
+            self.counters["replica_errors"] += 1
+            self.counters["primary_reads"] += 1
+            return getattr(self.primary, name)(*args, **kw)
+
+    def __getattr__(self, name):
+        if name in LIST_METHODS or name in MATCH_METHODS:
+            return lambda *a, **kw: self._read(name, *a, **kw)
+        if name in ("ping", "close", "kind", "path"):
+            return getattr(self.primary, name)
+        raise AttributeError(f"{name} is not available on the read path")
+
+    def lag_seconds(self) -> Optional[float]:
+        """How far the standby is behind (PostgreSQL only); None when unknown.
+
+        0 when the standby has replayed everything it received. Otherwise the age of the last replayed
+        commit: "now - last replay time" alone keeps growing while the database is idle, which would report
+        a caught-up standby as lagging."""
+        if self.replica is None or self.replica.kind != "postgres":
+            return None
+        try:
+            rows = self.replica._rows(
+                "SELECT CASE WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN 0 "
+                "ELSE EXTRACT(EPOCH FROM (now() - pg_last_xact_replay_timestamp())) END AS lag")
+            return round(float(rows[0]["lag"]), 3) if rows and rows[0]["lag"] is not None else 0.0
+        except Exception:
+            return None
+
+    def status(self) -> dict:
+        return {"replica": redact(self.location), "replica_up": self.replica is not None and self.replica.ping(),
+                "lag_s": self.lag_seconds(), **self.counters}
+
+
+def read_store(primary: "MatchStore"):
+    """The store the read-only HTTP routes use: the hot standby named by HEXQUEST_READ_DB, else the primary."""
+    loc = os.environ.get("HEXQUEST_READ_DB", "").strip()
+    return ReplicaReads(primary, loc) if loc else primary
 
 
 # ---------------------------------------------------------------------------- rebuilding matches

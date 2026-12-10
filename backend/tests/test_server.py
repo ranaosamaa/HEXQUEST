@@ -12,13 +12,14 @@ from hexquest.store import MatchStore, verify_match
 STATE_KEYS = {"type", "protocol_version", "match_id", "turn_id", "round", "max_rounds", "active_player",
               "state_revision", "game_over", "cells", "players", "legal_actions", "your_seats",
               "deadline_seconds", "turn_seconds", "event_seq", "assistance", "has_suggestion", "suggestion",
-              "rules", "version", "waiting_for_players"}
+              "rules", "version", "waiting_for_players", "performative"}
 CELL_KEYS = {"coord", "owner", "garrison", "deposit", "status"}
 PLAYER_KEYS = {"player_id", "name", "seat_type", "controller_id", "controller_type", "agent_spec", "model_version",
                "connected", "missed_turns", "leader", "resources", "gather_level", "active", "score"}
 LEGAL_KEYS = {"action_type", "source", "target", "cost", "odds"}
 RESULT_KEYS = {"type", "actor", "action_type", "accepted", "error", "summary", "target", "amount", "roll_a",
-               "roll_b", "won", "actor_type", "seq", "request_id", "source", "dice_a", "dice_b", "defender"}
+               "roll_b", "won", "actor_type", "seq", "request_id", "source", "dice_a", "dice_b", "defender",
+               "performative"}
 _ids = itertools.count()
 
 

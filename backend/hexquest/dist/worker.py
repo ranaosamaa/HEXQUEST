@@ -147,6 +147,7 @@ class WorkerRuntime:
                 lost = await self.coord.renew(self.worker_id, owned)
                 self.last_renew_ok = time.monotonic()
                 self.ownership.renewed([m for m in owned if m not in lost], t)
+                await self._gossip_hall()
                 for m in lost:
                     self.counters["leases_lost"] += 1
                     self.ownership.lost(m)
@@ -163,6 +164,17 @@ class WorkerRuntime:
                         await self.manager.evict(m, "cannot renew lease (self-fencing)")
                         self.ownership.lost(m)
             await asyncio.sleep(HEARTBEAT_S)
+
+    async def _gossip_hall(self) -> None:
+        """Anti-entropy for the Hall of Fame CRDT: publish this replica's state, merge everyone else's."""
+        hall = self.manager.hall
+        try:
+            await self.coord.publish_crdt("hall_of_fame", hall.replica, hall.state())
+            for st in await self.coord.crdt_states("hall_of_fame"):
+                if st.get("replica") != hall.replica:
+                    hall.merge_state(st)
+        except Exception as e:
+            log.debug("hall of fame gossip skipped: %s", e)
 
     async def _commands(self) -> None:
         while True:
@@ -190,7 +202,12 @@ class WorkerRuntime:
 
     async def _handle(self, cmd: dict) -> dict:
         op = cmd.get("op")
-        if op == "create":
+        if op == "cfp":
+            return self.bid(cmd.get("task") or {})
+        if op == "reject-proposal":
+            self.counters["bids_lost"] = self.counters.get("bids_lost", 0) + 1
+            return {"ok": True}
+        if op == "create":                                  # = accept-proposal in the Contract Net
             if self.draining:
                 return {"ok": False, "error": "draining"}
             match, tokens = await self.manager.create_reserved(cmd.get("start") or {}, cmd.get("humans") or [])
@@ -208,6 +225,27 @@ class WorkerRuntime:
         if op == "ping":
             return {"ok": True}
         return {"ok": False, "error": "unknown_op"}
+
+    def bid(self, task: dict) -> dict:
+        """Contract Net participant: answer a call for proposals to host a match.
+
+        refuse  when draining or full;
+        propose otherwise, with a COST (lower is better) built from what this worker knows best about
+                itself and the matchmaker cannot see precisely: its live load, its recent persistence
+                latency (a slow database connection makes every move slower) and its open sockets.
+        Bids are not binding: the award ("create") is checked again and may still be refused."""
+        self.counters["cfps"] = self.counters.get("cfps", 0) + 1
+        if self.draining:
+            return {"ok": False, "performative": "refuse", "reason": "draining"}
+        live = len(self.manager.live())
+        free = self.capacity - live
+        if free < 1:
+            return {"ok": False, "performative": "refuse", "reason": "full"}
+        p50 = float(self.manager.persist_summary().get("p50", 0.0))
+        conns = int(self.app.state.stats.get("open_connections", 0))
+        cost = live / self.capacity + 0.25 * min(1.0, p50 / 50.0) + 0.001 * conns
+        return {"ok": True, "performative": "propose", "cost": round(cost, 4), "free": free,
+                "persist_p50_ms": p50, "matches_live": live}
 
     async def drain(self) -> None:
         """Stop every match here and give the leases back so other workers resume them right away."""

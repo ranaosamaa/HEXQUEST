@@ -18,6 +18,7 @@ on the embedded fake Redis used for local runs and tests.
     hq:gw:<gateway>           list: notifications for one gateway (MATCH_FOUND for its players)
     hq:leader:<role>          leader lease (only one matchmaker / supervisor acts at a time)
     hq:mm:stats               hash of matchmaking counters
+    hq:crdt:<name>            hash replica id -> that replica's CRDT state (Hall of Fame; never expires)
 
 Leases: a worker heartbeats every HEARTBEAT_S and renews the owner keys of its matches at the same
 time. If it crashes, or is cut off from Redis, its keys expire after LEASE_MS and the supervisor moves
@@ -219,6 +220,10 @@ class Coordinator:
             return None
         return json.loads(res[1])
 
+    async def tell(self, worker_id: str, op: str, **payload) -> None:
+        """One-way message to a worker (no reply expected)."""
+        await self.r.rpush(self.k("cmd", worker_id), json.dumps({"op": op, **payload}))
+
     async def next_command(self, worker_id: str, timeout: int = 1) -> Optional[dict]:
         res = await self.r.blpop([self.k("cmd", worker_id)], timeout=timeout)
         return json.loads(res[1]) if res else None
@@ -305,6 +310,16 @@ class Coordinator:
         return json.loads(res[1]) if res else None
 
     # ------------------------------------------------------------------ leader election
+
+    # ------------------------------------------------------------------ CRDT state exchange
+
+    async def publish_crdt(self, name: str, replica: str, state: dict) -> None:
+        """Gossip this replica's state (state-based CRDT: the whole state, merged by the readers)."""
+        await self.r.hset(self.k("crdt", name), replica, json.dumps(state))
+
+    async def crdt_states(self, name: str) -> List[dict]:
+        raw = await self.r.hgetall(self.k("crdt", name))
+        return [json.loads(v) for v in raw.values()]
 
     async def lead(self, role: str, holder: str, ttl_ms: Optional[int] = None) -> bool:
         ttl_ms = ttl_ms or self.lease_ms

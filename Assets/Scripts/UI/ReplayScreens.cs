@@ -11,9 +11,10 @@ namespace HexQuest
         public Action BackClicked;
         public Action<string> MatchChosen;
         public Action<Action<MatchList, string>> FetchList;      // set by AppFlow
+        public Action<Action<HallOfFamePayload, string>> FetchHall;   // set by AppFlow (CRDT leaderboard)
 
         RectTransform list;
-        Text status;
+        Text status, hall;
         int page;
         MatchList current;
         const int PerPage = 8;
@@ -42,12 +43,37 @@ namespace HexQuest
             ((RectTransform)back.transform).Place(UIKit.BL, UIKit.BL, new Vector2(60f, 50f), new Vector2(320f, 96f));
             var refresh = UIKit.Button(root, "Refresh", "Refresh", Reload, true, 36, "dice");
             ((RectTransform)refresh.transform).Place(UIKit.BR, UIKit.BR, new Vector2(-60f, 50f), new Vector2(360f, 96f));
+
+            // Hall of Fame: wins per champion, merged from every game server's replica (a CRDT)
+            hall = UIKit.AddText(root, "", 26, Palette.Gold, TextAnchor.MiddleCenter, false).Shadow(1.5f);
+            hall.rectTransform.Place(UIKit.BC, UIKit.BC, new Vector2(0f, 74f), new Vector2(1080f, 70f));
+            hall.horizontalOverflow = HorizontalWrapMode.Wrap;
+        }
+
+        void ReloadHall()
+        {
+            hall.text = "";
+            if (UserSettings.UseMock || FetchHall == null) return;
+            FetchHall((h, err) =>
+            {
+                if (hall == null || h == null || h.leaders == null || h.leaders.Count == 0) return;
+                var parts = new List<string>();
+                for (int i = 0; i < h.leaders.Count && i < 5; i++)
+                {
+                    var e = h.leaders[i];
+                    parts.Add(e.name + " " + e.wins + (e.wins == 1 ? " win" : " wins"));
+                }
+                hall.text = "<b>Hall of Fame</b>    " + string.Join("   -   ", parts.ToArray()) +
+                            "\n<size=20><color=#B7A98B>merged from " + h.replicas.Count +
+                            (h.replicas.Count == 1 ? " server" : " servers") + "</color></size>";
+            });
         }
 
         protected override void OnOpen() { Reload(); }
 
         void Reload()
         {
+            ReloadHall();
             page = 0;
             foreach (Transform c in list) Destroy(c.gameObject);
             status.text = UserSettings.UseMock ? "Replays come from the game server. Turn off offline mode in Settings." : "Asking the server...";

@@ -301,8 +301,10 @@ def convert(md: str):
             while j < len(lines) and lines[j].strip().startswith("|"):
                 rows.append(lines[j])
                 j += 1
-            if "![" not in rows[min(2, len(rows) - 1)]:      # the screenshot gallery is left out
+            if "![" not in rows[min(2, len(rows) - 1)]:
                 story += table(rows)
+            elif "images/04_match.png" not in "".join(rows):  # the opening screenshot gallery is left out
+                story += gallery(rows)                        # other image tables (charts): one per row
             i = j
             continue
         m = re.match(r"!\[([^\]]*)\]\(([^)]+)\)", s)
@@ -356,9 +358,13 @@ APPENDIX = [
         ("agents/random_agent.py", "Wanderer: any legal action at random."),
         ("agents/greedy.py", "Warlord: tries every legal action one step ahead and keeps the best by the shared evaluator."),
         ("agents/planner.py", "Strategist: shortlists the best actions, then plays many possible futures of each (Monte Carlo rollouts) and picks the best average."),
-        ("agents/adaptive.py", "Tactician: builds a profile of each rival during the match (attacks, captures, expansion, hoarding) and re-weights its judgement and attack choices."),
+        ("agents/reactive.py", "Sentinel: a subsumption agent; six reflex layers in priority order, the first that fires wins."),
+        ("agents/adaptive.py", "Tactician: a BDI agent; beliefs about each rival, scored desires, an intention it commits to for a few turns, and a plan that re-weights its judgement."),
         ("agents/learner.py, model_io.py", "Oracle: the Warlord's lookahead with weights learned by self-play; loads and verifies the trained model and falls back safely if it is damaged."),
-        ("agents/features.py, common.py, base.py", "The shared position evaluator, helpers and the agent interface; the lobby names of every agent."),
+        ("agents/features.py, common.py, base.py", "The shared position evaluator, helpers and the agent interface; the lobby names and agent types of every agent."),
+        ("learn/distributed.py", "Oracle training on several processes with a parameter server, synchronous or asynchronous."),
+        ("gametheory.py", "Plays every pair of agents and finds best responses, dominated agents and Nash equilibria."),
+        ("rulebook.py", "Ask the Rulebook: rulebook passages built from the live rules, BM25 search, quoted or model-written answers."),
     ]),
     ("Training and experiments", [
         ("learn/trainer.py", "Self-play training of the Oracle (temporal-difference learning) with checkpoints and a training log."),
@@ -367,12 +373,13 @@ APPENDIX = [
         ("tournament.py", "Computer-vs-computer tournaments with win rates, margins, territory, efficiency, latency and failures; can save every game."),
     ]),
     ("Saving, replaying and operating", [
-        ("store.py", "The match database on SQLite or PostgreSQL: matches, players, moves, events, seat changes, decisions, snapshots; rebuilding and verifying a match."),
+        ("store.py", "The match database on SQLite or PostgreSQL: matches, players, moves and their request ids, events, seat changes, decisions, snapshots; rebuilding and verifying a match; reads from a hot standby."),
+        ("crdt.py", "Grow-only counters that merge without locks; the Hall of Fame."),
         ("replay.py", "Lists, shows, exports and verifies saved matches."),
         ("ops.py", "Backup, restore, database check and the post-start smoke test."),
     ]),
     ("The game server", [
-        ("server/protocol.py", "The messages exchanged with the game, field for field."),
+        ("server/protocol.py", "The messages exchanged with the game, field for field, each with its FIPA performative."),
         ("server/session.py", "Server-owned matches: seats and tokens, turns, timers, autopilot, takeover and hand-back, saving before announcing, the group-commit writer, the agent thinking queue, leases."),
         ("server/app.py", "The single-process server: the WebSocket connection, HTTP pages for menus and operations, and matchmaking without Redis."),
         ("__main__.py", "One entry point for every server program; the bundled server of the downloadable game."),
@@ -380,9 +387,9 @@ APPENDIX = [
     ("The distributed server", [
         ("matchmaking.py", "The matchmaking policy: grouping waiting players, filling seats with computer players, match settings."),
         ("dist/coord.py", "Coordination in Redis: worker registry, match leases, command queues, matchmaking tickets, leader election, power-of-two-choices placement."),
-        ("dist/worker.py", "A game worker: heartbeats, leases, self-fencing, commands, graceful drain."),
+        ("dist/worker.py", "A game worker: heartbeats, leases, self-fencing, commands, bids, Hall of Fame gossip, graceful drain."),
         ("dist/gateway.py", "The connection layer: routing players to the right worker, proxying, failover, cluster pages."),
-        ("dist/matchmaker.py", "The matchmaker and failure supervisor, with a standby copy."),
+        ("dist/matchmaker.py", "The matchmaker (Contract Net placement) and failure supervisor, with a standby copy."),
         ("cluster.py", "Starts any part, or a whole cluster on one PC."),
         ("loadtest.py", "Load tests, the capacity and stress experiments, failure injection and the consistency audit."),
     ]),
@@ -395,12 +402,13 @@ APPENDIX = [
         ("Editor/", "The build script for the downloadable game and the icon."),
     ]),
     ("Tests, builds and tools", [
-        ("backend/tests/", "99 tests: rules, agents, learner, saving and replay, the protocol, seats and reconnects, matchmaking, the distributed server with a real worker crash; plus 2 PostgreSQL tests."),
+        ("backend/tests/", "118 tests: rules, agents, learner, saving and replay, the protocol, seats and reconnects, matchmaking, the distributed server with a real worker crash, and the course features (agent types, BDI, performatives, exactly-once moves, CRDT, replica reads, rulebook, game theory, parameter server); plus 2 PostgreSQL tests."),
         (".github/workflows/ci.yml", "Continuous integration: tests with PostgreSQL, replay checks, the local cluster benchmark, the Docker image, the full Docker deployment and a worker-kill test."),
-        ("backend/Dockerfile, docker-compose.yml", "The server image (every role) and the distributed deployment with Redis and PostgreSQL."),
+        ("backend/Dockerfile, docker-compose.yml", "The server image (every role) and the distributed deployment with Redis and PostgreSQL (primary and hot standby)."),
         ("tools/build_app.py", "Builds the downloadable game: packs the server, builds the Unity player, zips it."),
         ("tools/make_icon.py, make_art.py, make_audio.py", "Generate the icon, the art and the sounds."),
         ("tools/make_docs_pdf.py", "Builds this document from the README."),
+        ("tools/make_code_guide_pdf.py", "Builds the codebase guide."),
     ]),
 ]
 

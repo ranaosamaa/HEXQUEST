@@ -199,3 +199,25 @@ def test_learner_falls_back_to_greedy_when_a_decision_fails(monkeypatch):
     action = agent.choose(observation(s, 0), 0, legal_actions(s, 0), None)
     assert action in legal_actions(s, 0)
     assert agent.last_trace["fallback"] == "RuntimeError" and agent.fallbacks == 1
+
+
+def test_tournament_saves_a_complete_results_folder(tmp_path):
+    from hexquest.rules import RulesConfig
+    from hexquest.tournament import FORMAT, run_tournament, save_results, summarise
+    specs, games, cfg, rows = ["greedy", "random"], 4, RulesConfig(), []
+    stat = run_tournament(specs, games, cfg=cfg, rows=rows)
+    out = save_results(tmp_path / "run", summarise(stat, specs, games), rows, specs, games, cfg, {"seed": 0})
+    data = json.loads((out / "results.json").read_text(encoding="utf-8"))
+    assert data["format"] == FORMAT and len(data["games"]) == games
+    assert data["head_to_head"]["greedy"]["random"] + data["head_to_head"]["random"]["greedy"] == 1.0
+    # every game has each agent once: the long CSV has one row per agent per game
+    lines = (out / "games.csv").read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1 + games * len(specs)
+    assert (out / "summary.csv").exists() and "## Head to head" in (out / "report.md").read_text(encoding="utf-8")
+    try:
+        import matplotlib  # noqa: F401
+    except ImportError:
+        return
+    from hexquest.tournament_charts import CHARTS, make_charts
+    assert sorted(make_charts(out)) == sorted(f for f, _ in CHARTS)
+    assert "## Charts" in (out / "report.md").read_text(encoding="utf-8")

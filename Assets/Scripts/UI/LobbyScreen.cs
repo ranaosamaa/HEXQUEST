@@ -16,15 +16,17 @@ namespace HexQuest
         public Action<Action<bool, string>> CheckServer;     // set by AppFlow
 
         // Agent catalogue: server spec -> fantasy name + blurb
-        static readonly string[] Specs = { "random", "greedy", "planner", "adaptive", "learner", "human" };
-        static readonly string[] Names = { "Wanderer", "Warlord", "Strategist", "Tactician", "Oracle", "Friend" };
-        static readonly string[] Stars = { "Easy", "Normal", "Hard", "Adaptive", "Learned", "Human" };
+        static readonly string[] Specs = { "random", "reactive", "greedy", "planner", "adaptive", "learner", "human" };
+        static readonly string[] Names = { "Wanderer", "Sentinel", "Warlord", "Strategist", "Tactician", "Oracle", "Friend" };
+        static readonly string[] Stars = { "Easy", "Reflex", "Normal", "Hard", "Adaptive", "Learned", "Human" };
+        static readonly int WarlordIndex = 2, StrategistIndex = 3;
         static readonly string[] Blurbs =
         {
             "Wanderer - walks and grabs at random. A gentle first opponent.",
+            "Sentinel - pure reflexes: defends, strikes, expands and gathers by fixed priorities. Fast, never plans ahead.",
             "Warlord - always takes the best immediate gain. Greedy but fast.",
             "Strategist - simulates many futures and plays for the final score. A real challenge.",
-            "Tactician - watches how each rival plays and shifts its priorities during the match.",
+            "Tactician - reads each rival, commits to an intention (defend, expand, retaliate...) and adapts as the match turns.",
             "Oracle - a mind trained by self-play, with learned judgement of the map.",
             "Friend - an open seat for another player, who joins with the match code (main menu > Join).",
         };
@@ -111,7 +113,7 @@ namespace HexQuest
                 {
                     var names = new string[Names.Length];
                     for (int k = 0; k < names.Length; k++) names[k] = Names[k] + "  (" + Stars[k] + ")";
-                    row.cycler = UIKit.Cycler(row.root, "Agent", names, 1, idx => OnAgentChanged(seat, idx), new Vector2(430f, 60f));
+                    row.cycler = UIKit.Cycler(row.root, "Agent", names, WarlordIndex, idx => OnAgentChanged(seat, idx), new Vector2(430f, 60f));
                     ((RectTransform)row.cycler.transform).Place(UIKit.MR, UIKit.MR, new Vector2(i >= 2 ? -78f : -22f, 0f), new Vector2(430f, 60f));
                     if (i >= 2)
                     {
@@ -159,7 +161,7 @@ namespace HexQuest
                 {
                     string spec = cfg.agents[i - 1].Split(':')[0];
                     int idx = Array.IndexOf(Specs, spec);
-                    rows[i].cycler.SetOptions(CurrentNames(), idx < 0 ? 1 : idx);
+                    rows[i].cycler.SetOptions(CurrentNames(), idx < 0 ? WarlordIndex : idx);
                 }
                 if (rows[i].remove != null) rows[i].remove.SetActive(i == cfg.player_count - 1 && cfg.player_count > 2);
             }
@@ -239,7 +241,7 @@ namespace HexQuest
             advisorCycler.SetIndex(cfg.assistance ? 1 : 0, false);
             RefreshSeed();
             RefreshSeats();
-            blurb.text = Blurbs[2];
+            blurb.text = Blurbs[StrategistIndex];
             offlineNote.text = UserSettings.UseMock
                 ? "Offline practice: built-in wanderers only; agent types, timers, friends and the advisor need the server. Change in Settings."
                 : "";

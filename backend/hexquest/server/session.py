@@ -44,6 +44,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Awaitable, Callable, Dict, List, Optional
 
 from ..agents import display_name, make_agent
+from ..crdt import HALL_OF_FAME, HallOfFame
 from ..agents.greedy import GreedyAgent
 from ..engine import (apply_action, drop_player, events_for_round, new_game, observation, legal_actions,
                       scores, winners)
@@ -111,7 +112,10 @@ class GroupCommitWriter:
                 fut.set_result(None)
             else:
                 fut.set_exception(exc)
-        loop.call_soon_threadsafe(done)
+        try:
+            loop.call_soon_threadsafe(done)
+        except RuntimeError:              # the server's event loop already closed (shutdown): nobody waits
+            pass
 
     def _run(self) -> None:
         while True:
@@ -182,7 +186,7 @@ class Conn:
         if not self.alive:
             return
         try:
-            await self._send(msg)
+            await self._send(P.stamp(msg))
         except Exception:                 # socket already closed: the match must not care
             self.alive = False
 
@@ -529,6 +533,8 @@ class Match:
                 self.store.finish_match(self.match_id, s, termination, scores(s), winners(s))
             except Exception:
                 log.exception("could not finish match record")
+        if termination == "completed":
+            self.manager.record_champions(self)
         self.manager.finished(self)
 
     async def _wait(self, seat: int, timeout: Optional[float]):
@@ -615,7 +621,8 @@ class Match:
             self._check_lease()
             t0 = time.perf_counter()
             calls = [(self.store.log_action, (self.match_id, seq, after, turn, rnd, seat, action, actor_type,
-                                              controller, model, failure, info, latency, trace or None))]
+                                              controller, model, failure, info, latency, trace or None,
+                                              request_id))]
             calls += [(self.store.log_event, (self.match_id, seq, after.round, ev["kind"], ev)) for ev in events]
             if new_round:
                 calls.append((self.store.snapshot, (self.match_id, seq, after)))
@@ -636,7 +643,7 @@ class Match:
             await self.broadcast(P.event_message(after, ev, self.event_id, self.names))
         if agent is not None:
             await self.broadcast(P.decision_message(before, seat, controller, actor_type, model, latency,
-                                                    trace or {}, failure, seq))
+                                                    trace or {}, failure, seq, getattr(agent, "name", "")))
 
     async def _drop(self, seat: int, reason: str) -> None:
         after = self.state.clone()
@@ -854,6 +861,25 @@ class MatchManager:
         # A decision's time budget starts when its thread picks it up, not while it waits.
         self.agent_pool = ThreadPoolExecutor(int(os.environ.get("HEXQUEST_AGENT_THREADS", "1")),
                                              thread_name_prefix="hq-agent")
+        # This server's replica of the Hall of Fame CRDT (see hexquest/crdt.py): updated locally when a match
+        # ends, saved under this replica's own row, merged with every other replica's state when read.
+        self.hall = HallOfFame(worker_id)
+        if store is not None:
+            try:
+                for st in store.load_crdt(HALL_OF_FAME):
+                    self.hall.merge_state(st)
+            except Exception:
+                log.exception("could not load the hall of fame")
+
+    def record_champions(self, match: "Match") -> None:
+        s = match.state
+        champs = [display_name(st.spec) if st.kind == "agent" else "Heroes" for st in match.seats]
+        self.hall.record(champs, [champs[w] for w in winners(s)])
+        if self.store is not None:
+            try:
+                self.store.save_crdt(HALL_OF_FAME, self.hall.replica, self.hall.state())
+            except Exception:
+                log.exception("could not save the hall of fame")
 
     def finished(self, match: Match) -> None:
         # finished matches stay addressable (spectators, late reconnects) until the server restarts
@@ -995,6 +1021,9 @@ class MatchManager:
                 st.token_hash = owner
         actions = self.store.actions(match_id)
         match.seq = actions[-1]["seq"] if actions else 0
+        # request ids already applied by the previous owner: a client that resends its move after the
+        # failover gets "duplicate_request" + a fresh STATE instead of moving twice (exactly-once)
+        match.seen_requests = set(self.store.applied_requests(match_id))
         self.matches[match_id] = match
         self.counters["matches_restored"] += 1
         match.start()

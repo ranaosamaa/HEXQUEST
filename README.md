@@ -82,9 +82,10 @@ right now. None of them can peek at future dice or future surprises.
 | In the game | Style |
 |---|---|
 | **Wanderer** (Easy) | Picks any allowed action at random. A gentle first opponent. |
+| **Sentinel** (Reflex) | Pure reflexes, no planning: defend a threatened hex, else strike when the odds are good, else expand, invest, move to richer ground or gather. The first rule that applies wins. |
 | **Warlord** (Normal) | Looks one step ahead and takes whatever looks best right now. Quick, but short-sighted. |
 | **Strategist** (Hard) | Imagines many possible futures before each move and picks the one that ends best. Slower, but strong. |
-| **Tactician** (Adaptive) | Watches how each rival plays during the match (who attacks, who expands, who hoards) and changes its priorities: it defends when attacked, races for land against fast expanders and strikes back at its main attacker. It does not remember anything between matches. |
+| **Tactician** (Adaptive) | Watches how each rival plays during the match (who attacks, who expands, who hoards), commits to an intention (defend, retaliate, expand, enrich, exploit a dropout, grow) and keeps it for a few turns unless something important happens, such as being attacked. It does not remember anything between matches. |
 | **Oracle** (Learned) | Taught itself by playing thousands of practice games and keeping what worked. Its judgement is fixed during a real match, so its results are fair and repeatable. |
 
 These names are used everywhere in the game: in the lobby, on the seats, in the move feed, in the
@@ -94,6 +95,7 @@ captions and in the Agent Inspector. A second copy of the same opponent gets a n
 - **Oracle:** beats the Warlord in about 71% of two-player games. Each of its three training runs scored
   about 31 points more per game than the untrained version (95% confidence interval ±2).
 - **Tactician:** on par with or slightly better than the Warlord (52-57% over 300 games).
+- **All of them against each other:** see [Agents as strategies: the game-theory view](#agents-as-strategies-the-game-theory-view).
 
 ---
 
@@ -113,9 +115,14 @@ captions and in the Agent Inspector. A second copy of the same opponent gets a n
   seat until you return. Your game reconnects by itself, and the board is restored exactly.
 - **Turn timer and Advisor** (lobby): a time limit per turn, and an advisor that shows the exact odds of
   an attack and suggests a move. Matches played with the advisor are marked as assisted.
-- **Agent Inspector** (book button during a match): for each computer player, the moves it considered with
-  their values, how long it thought, and the Oracle's training curve.
+- **Agent Inspector** (book button during a match): for each computer player, its agent type and
+  architecture, the moves it considered with their values, how long it thought, and the Oracle's training
+  curve. For the Tactician it shows its beliefs, desires and current intention. For the Sentinel it shows
+  which rule fired and which it overruled.
 - **Chronicles** (main menu): replays any saved match with play, pause, step, speed and a time slider.
+  The **Hall of Fame** under the list counts wins per champion across every game server.
+- **Ask the Rulebook** (How to Play, last page): type a rules question ("what happens if my attack fails?").
+  The answer is taken only from the rulebook, and the sections it came from are shown with it.
 - **Many games at once:** the server can be split over several machines. If the one running your match
   crashes, the match moves to another one within a few seconds and carries on from the last move. The
   game shows "Game server lost - moving your match..." and then continues.
@@ -317,7 +324,9 @@ Each part can also be started on its own, which is how Docker runs them:
 
 ### Run it with Docker (real Redis and PostgreSQL)
 
-From the `backend` folder. Start a gateway, the matchmaker, 3 game servers, Redis and PostgreSQL:
+Start **Docker Desktop** first and wait until it says the engine is running (`docker info` then answers
+without an error). From the `backend` folder, start a gateway, the matchmaker, 3 game servers, Redis and
+PostgreSQL (a primary and a hot-standby copy):
 ```bash
 docker compose up -d --build --scale worker=3
 ```
@@ -326,6 +335,38 @@ Check it. Look for `"ok": true` and `"workers": 3`:
 ```bash
 curl http://127.0.0.1:8765/health
 ```
+
+PostgreSQL runs as a **primary** that receives every write and a **hot standby** that copies it
+continuously. The Chronicles, replays and Hall of Fame are read from the standby. Check that the standby
+is replicating (it answers `t` for "in recovery"):
+```bash
+docker compose exec postgres-standby psql -U hexquest -c "select pg_is_in_recovery()"
+```
+The primary's side of the same link (`streaming`, and how far the copy is behind):
+```bash
+docker compose exec postgres psql -U hexquest -c "select client_addr, state, replay_lag from pg_stat_replication"
+```
+The gateway's `/health` shows the standby under `read_replica`: whether it is up, how many seconds of
+changes it still has to apply (`lag_s`, 0 when it has everything), and how many reads went to the standby
+and how many to the primary. If you ran an older version of this file, recreate the databases once so the
+standby can be set up: `docker compose down -v` (this deletes the saved matches in Docker).
+
+**Playing against it.** The cluster's gateway uses port 8765, the same as the single server, so the game
+connects to it with no change in Settings. The game starts its own bundled server only when nothing
+answers on that port. Matches played this way are saved in the Docker PostgreSQL database, not in
+`backend/data`; the two histories are separate.
+
+**Looking inside the database:**
+```bash
+docker compose exec postgres psql -U hexquest
+```
+For example, `select status, count(*) from matches group by status;`. Every move takes effect once, so
+these two checks always answer `0` (no move number saved twice, no request applied twice):
+```sql
+select count(*) from (select match_id, seq from actions group by 1, 2 having count(*) > 1) d;
+select count(*) from (select match_id, request_id from applied_requests group by 1, 2 having count(*) > 1) d;
+```
+Type `\q` to leave.
 
 Watch the logs (one JSON line per event):
 ```bash
@@ -342,9 +383,19 @@ Add capacity. New workers register themselves and get new matches:
 docker compose up -d --scale worker=5
 ```
 
-Stop everything:
+Stop everything. The saved matches stay in Docker volumes (`backend_hexquest-pg` and `backend_hexquest-pg-standby`) and
+are there again after the next `up`:
 ```bash
 docker compose down
+```
+Stop everything **and delete the saved matches** (both database copies start empty next time):
+```bash
+docker compose down -v
+```
+After changing Python code, rebuild the image and restart the containers that use it (the databases keep
+running and keep their data):
+```bash
+docker compose up -d --build --scale worker=3
 ```
 
 To run the single server in one container instead:
@@ -363,7 +414,8 @@ MSYS_NO_PATHCONV=1 docker run -d --name hexquest -p 8765:8765 -v hexquest-data:/
 |---|---|
 | **Keeping every player's view identical** | A match has one authoritative copy, on one worker. That worker applies the match's moves one at a time, saves each one, and only then announces it. Every update carries a version number (the move count); players' games ignore anything older than what they already have, and after a reconnect they receive a full snapshot. |
 | **Conflicting or invalid moves** | A move must name the current turn, come from the seat's owner, be legal and have a fresh request id. Anything else is refused with a reason and the player's game is resynchronised. Seat changes only happen between turns. |
-| **Matching players and choosing a server** | The matchmaker groups waiting players oldest first and fills empty seats with computer players after the chosen wait. It removes the tickets before creating the match, so no player is seated twice. New matches go to a worker chosen by "power of two choices": two random workers with free room, the less busy one wins. This spreads matches that start at the same moment. Matched players get up to 15 seconds to connect before the first turn. |
+| **A move sent twice** (lost reply, reconnect, failover) | Each move's request id is saved in the same transaction as the move, and the database refuses a second copy. A worker that takes over a crashed worker's match reloads these ids, so a resent move is refused there too ("duplicate request") and the player gets the current board. Every move takes effect exactly once. |
+| **Matching players and choosing a server** | The matchmaker groups waiting players oldest first and fills empty seats with computer players after the chosen wait. It removes the tickets before creating the match, so no player is seated twice. New matchmade matches are placed with the **Contract Net** protocol: the matchmaker announces the match to every live worker, each one bids (its load, how fast its database saves are, its open connections) or refuses (full, shutting down), and the cheapest bid wins. If the winner cannot create the match, the next bid gets it. Matches started from the lobby, and recovered matches, use "power of two choices" (two random workers with free room, the less busy one wins), which is faster. Matched players get up to 15 seconds to connect before the first turn. |
 | **More matches** | Matches are independent, so they spread over workers. More workers and gateways are added by starting more processes or containers; they register themselves. |
 | **A player disconnects** | The match keeps running. The autopilot covers the seat; the game reconnects with its seat token and gets the board back exactly. |
 | **A game server crashes** | Each worker holds a 4-second lease on each of its matches and renews it every second. When a worker dies, its leases expire, the supervisor gives each of its matches to a live worker, and that worker rebuilds the match from the database (last snapshot plus the moves after it, every state checked). Gateways move the players there with their seat tokens. |
@@ -372,6 +424,8 @@ MSYS_NO_PATHCONV=1 docker run -d --name hexquest -p 8765:8765 -v hexquest-data:/
 | **The matchmaker crashes** | A standby matchmaker takes over when the leader's lease expires. Waiting players stay in the queue. |
 | **A gateway crashes** | Players reconnect (to any gateway) with their seat tokens. Matches are not affected. |
 | **The database refuses a save** | The match pauses instead of continuing with unsaved history, and continues from the last saved move once the problem is fixed. |
+| **The database's main copy is busy** | History pages read the hot standby. A match is read from the standby only once the standby shows it finished. Changes reach the standby in commit order, so it then has every move. A match still running, or one the standby has not received yet, is read from the main copy, so players always see their own latest match. If the standby is down, reads go to the main copy. |
+| **Counting wins across servers** | Each game server keeps its own copy of the Hall of Fame and only ever adds to its own counter. The copies are shared through Redis every second and merged by taking, for each server, the larger count. Merging gives the same result in any order and any number of times (a CRDT), so no locking is needed, and a crashed server's wins survive in every other copy and in the database. |
 | **Server speed** | Each worker saves the moves of all its matches through one writer that groups whatever is waiting into one transaction ("group commit"); every move is still saved before it is announced. Computer players think on one queue per worker, so many thinking at once cannot slow all of them down. |
 
 ---
@@ -469,6 +523,7 @@ The names used in commands are the technical ones:
 | In the game | In commands |
 |---|---|
 | Wanderer | `random` |
+| Sentinel | `reactive` |
 | Warlord | `greedy` |
 | Strategist | `planner` |
 | Tactician | `adaptive` |
@@ -496,7 +551,8 @@ Options:
 - `--workers 4` uses four CPU cores. Check how many you have with `echo $NUMBER_OF_PROCESSORS`.
 - `--events` turns on the surprise events.
 - `--db data/tournament.db` saves every game so it can be replayed.
-- `--report reports/t.md` writes a results table.
+- `--out <folder>` saves the results somewhere else; `--no-save` only prints the table; `--no-charts` skips
+  the charts.
 - The Strategist is slow, so use fewer games with it (about 40 gives a rough picture).
 
 To change the Strategist's strength, put the settings in quotes:
@@ -504,14 +560,76 @@ To change the Strategist's strength, put the settings in quotes:
 python -m hexquest.tournament --agents "planner:rollouts=30,horizon=3" greedy --games 60
 ```
 
-**Reading a result** (one row per agent):
+#### How a tournament measures performance
 
-| Column | Meaning |
+- **Fair games.** Game *g* is played on the map made from seed *g* (seeds 0, 1, 2, ... or from `--seed`).
+  The seats rotate by one every game, so each agent plays every seat equally often when the number of
+  games is a multiple of the number of players. The "Win rate by seat" chart shows whether a seat advantage
+  is left.
+- **Same conditions for everyone.** Every agent sees only the public board and gets the same time budget
+  (5 s per decision).
+- **What is recorded.** After every game, for each agent: the final score, the hexes it holds, whether it
+  won, every decision's thinking time and any failures.
+
+| Measure | How it is worked out |
 |---|---|
-| **win rate** and **95% CI** | How often the agent wins, and how reliable that is. If the interval includes the fair share (50% for two players), the difference could be luck: play more games. |
-| **margin** | Average score lead over the best opponent. |
-| **lat p50/p95 ms** | How long a typical decision takes (median / slow end). |
-| **fail** | Should be `0`. Anything else means an agent crashed or broke the rules. |
+| **Win rate** | Games won / games played. A tie for first (same score and same number of hexes) gives each tied agent an equal share of the win. |
+| **95% CI** of the win rate | Wilson score interval. If it includes the fair share (1 / number of players), the difference from an average agent could be luck: play more games. Two agents whose intervals do not overlap are clearly different. |
+| **Score** | Final score: 20 per hex + 1 per coin kept. |
+| **Margin** | Own score minus the best rival's score in the same game. Positive: won by that much. Negative: how far behind the winner. |
+| **Cells** | Hexes held at the end. |
+| **Efficiency** | Final score / (starting coins + all coins gathered). How well an agent turned income into points. |
+| **p50 / p95 ms** | Median and 95th-percentile time per decision, measured around the agent's `choose` call only. |
+| **Failures** | Crashes, illegal moves and decisions slower than 1.5 x the time budget. Each one is played as a Pass. Should be 0. |
+| **Head to head** | For each pair of agents, the share of their shared games in which the first finished ahead of the second (ties count half). |
+
+Intervals for averages (score, margin, cells, efficiency) are the average ± 1.96 standard errors.
+
+#### Saved results and charts
+
+Every tournament saves its results in its own folder,
+`backend/reports/tournaments/<date>-<time>_<agents>/`, always in the same layout:
+
+| File | Contents |
+|---|---|
+| `report.md` | The settings, the results table, the head-to-head table, how it was measured and the charts. Open it in VS Code (Markdown preview) or on GitHub. |
+| `summary.csv` | One row per agent: every measure above with its interval. Opens in Excel. |
+| `games.csv` | One row per agent per game: seed, seat, score, margin, hexes, rank, win share, efficiency, decision times, failures. For your own analysis. |
+| `results.json` | All of the above in one file (format `hexquest-tournament/1`). The charts are drawn from it. |
+| `charts/*.png` | Seven charts (below). |
+
+The charts are drawn by a separate script (it needs matplotlib, which is in `requirements-dev.txt`):
+1. Win rate with its 95% interval and the fair share.
+2. Score margin over the best rival, as box plots.
+3. Hexes held at the end.
+4. Time per decision (median and 95th percentile).
+5. Win rate by seat.
+6. Win rate as the games accumulate.
+7. A head-to-head heat map.
+
+Each agent keeps the same colour in every chart and every run, so runs can be compared side by side.
+The tournament draws them automatically; to draw them again, for an older run or after changing the
+script:
+```bash
+python -m hexquest.tournament_charts --latest
+```
+```bash
+python -m hexquest.tournament_charts --all
+```
+```bash
+python -m hexquest.tournament_charts "reports/tournaments/<run folder>"
+```
+
+Example: 100 games of five agents (`--agents learner adaptive reactive greedy random --games 100`):
+
+| | |
+|---|---|
+| ![Win rate](images/tournament_win_rate.png) | ![Score margin](images/tournament_score_margin.png) |
+| Win rate with its 95% interval; dashed line: the fair share | Score margin over the best rival in each game |
+
+**Reading a result:** the Oracle wins 42% of five-player games (fair share 20%, interval 33-52%). The
+Tactician, the Sentinel and the Warlord overlap each other (17-22%), so this tournament cannot separate
+them; the Wanderer never wins.
 
 ### Retrain the Oracle (about 6 minutes)
 
@@ -529,6 +647,55 @@ Restart the server afterwards so it loads the new version. For the downloadable 
 
 A damaged model file is detected (its fingerprint no longer matches) and refused: the Oracle then plays
 with the Warlord's judgement and shows as `fallback-greedy` in the Inspector.
+
+### Train the Oracle on several processes (parameter server)
+
+Self-play games are independent, so they can be played by several worker processes at once. This
+process keeps the weights (the parameter server). Each worker takes the current weights, plays a few
+games, works out how the weights should change and sends that back:
+```bash
+python -m hexquest.learn.distributed --workers 4 --mode sync --games 800 --baseline
+```
+```bash
+python -m hexquest.learn.distributed --workers 4 --mode async --games 800
+```
+- `--mode sync`: every step, all workers start from the same weights and the server averages their
+  results before one update. Every step waits for the slowest worker.
+- `--mode async`: each worker's result is applied as soon as it arrives. Nobody waits, but a result may
+  have been worked out on weights that are already a few updates old. This is reported as "staleness".
+- `--baseline` also runs the same number of games on one worker and prints the speed-up (on the
+  development PC: about 3x with 4 workers; the rest goes to starting processes and moving data).
+- The result is saved as `backend/models/learner_distributed.json`. It does not replace the active Oracle.
+
+### Agents as strategies: the game-theory view
+
+Treat a two-player match as a game where each player's choice is *which agent to play*. This command
+plays every pair of agents on paired maps (each map from both seats) and works out the payoff matrix and
+its equilibria. It writes `backend/reports/game_theory.md`:
+```bash
+python -m hexquest.gametheory --agents random reactive greedy adaptive learner "planner:rollouts=20" --games 60 --workers 8
+```
+It is played on the 61-hex board: on the default 91-hex board two heroes rarely meet in a two-player
+game, and every capable agent ties.
+
+Results (60 games per pair, win rate of the row agent):
+
+| | Wanderer | Sentinel | Warlord | Tactician | Oracle | Strategist |
+|---|---|---|---|---|---|---|
+| **Wanderer** | 0.50 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| **Sentinel** | 1.00 | 0.50 | 0.53 | 0.49 | 0.25 | 0.25 |
+| **Warlord** | 1.00 | 0.47 | 0.50 | 0.48 | 0.23 | 0.28 |
+| **Tactician** | 1.00 | 0.51 | 0.52 | 0.50 | 0.27 | 0.32 |
+| **Oracle** | 1.00 | 0.75 | 0.77 | 0.73 | 0.50 | 0.57 |
+| **Strategist** | 1.00 | 0.75 | 0.72 | 0.68 | 0.43 | 0.50 |
+
+- The game is **constant-sum**: one player's win rate is the other's loss, so every outcome is
+  Pareto optimal.
+- The Oracle is the **best response** to every agent, including the Strategist (57%).
+- Removing agents that are always beaten by another one (iterated elimination of strictly dominated
+  strategies) leaves only the Oracle. The only **Nash equilibrium**, pure or mixed, is (Oracle, Oracle).
+- The reflex Sentinel is as good as the one-step Warlord and the adaptive Tactician. All three lose to the
+  agents that look further ahead (Strategist) or learned their judgement (Oracle).
 
 ---
 
@@ -777,6 +944,9 @@ played with, so they still replay, and Oracle versions trained on older rules ar
 | `/cluster` | (gateway) Workers, their load, which worker runs which match, the queue |
 | `/agents`, `/models`, `/training/curve` | Computer players, Oracle versions, the Oracle's training curve |
 | `/matches`, `/matches/<id>`, `/matches/<id>/replay` | Saved matches, one match in full, a match prepared for replay |
+| `/halloffame` | Wins and games per champion, merged from every game server |
+| `/rules/ask?q=...` | Ask the Rulebook: the answer, and the rulebook sections it came from |
+| `/agents/types` | Each computer player's agent type and architecture, and the Oracle's learning parts |
 | `ws://.../ws` | The game connection |
 
 ### Environment variables
@@ -789,6 +959,9 @@ played with, so they still replay, and Oracle versions trained on older rules ar
 | `HEXQUEST_AGENT_THREADS` | Computer players thinking at once per game server | 1 |
 | `HEXQUEST_WORKER_URL` | How gateways reach a game server | `ws://<its own address>:<port>/ws` |
 | `HEXQUEST_WORKER_CAPACITY` | Most matches per game server | 50 |
+| `HEXQUEST_READ_DB` | Read-only copy (hot standby) for the history pages | not set: the main database |
+| `HEXQUEST_PLACEMENT` | How the matchmaker places new matches: `contract-net` or `p2c` | `contract-net` |
+| `HEXQUEST_LLM_API_KEY` (or `GROQ_API_KEY`) | Optional: lets Ask the Rulebook rewrite its answer with a language model (only the question and rulebook passages are sent) | not set: answers quote the rulebook |
 | `HEXQUEST_LOG_LEVEL` | Log detail | INFO |
 
 ### Project layout
@@ -799,8 +972,9 @@ played with, so they still replay, and Oracle versions trained on older rules ar
 | `backend/hexquest/` | The game rules, computer players, server, distributed server, tools |
 | `backend/tests/` | Automated tests |
 | `backend/models/` | The trained Oracle and its version registry |
+| `backend/deploy/` | PostgreSQL replication scripts used by Docker Compose (primary and hot standby) |
 | `backend/data/` | Saved matches (not in Git) |
-| `backend/reports/` | Tournament, training and performance reports |
+| `backend/reports/` | Tournament results and charts (`tournaments/`), training, performance and game-theory reports |
 | `tools/` | Build script, icon and art generators |
 | `images/` | The screenshots in this README |
 | `Build/` | The built downloadable game (not in Git) |
@@ -809,36 +983,141 @@ played with, so they still replay, and Oracle versions trained on older rules ar
 
 ## What the project covers
 
-The same game serves two projects: intelligent agents and distributed systems.
+The same game serves two courses: Designing Intelligent Agents and Distributed Systems. This section
+maps each course's topics onto the parts of HexQuest that implement them.
 
-**Intelligent agents**
+### Designing Intelligent Agents
+
+**The task environment (PEAS).** One description holds for every seat, human or computer:
+
+| | HexQuest |
+|---|---|
+| **Performance measure** | Final score (20 per hex + 1 per coin) and winning; in training, the score margin over the best rival |
+| **Environment** | A hex map of 61-169 hexes with deposits, rival heroes and their land, and hidden events (deposit surges and depletions, rockslides, dropouts) |
+| **Actuators** | The seven deeds: Move, Claim, Reinforce, Attack, Gather, Upgrade, Pass |
+| **Sensors** | The public board: owners, soldiers, deposits, blocked hexes, every hero's position, coins and level, the round. Never future dice or future events |
+
+**Properties of the environment:**
+- **Fully observable** for the present: the whole board is public. The future is hidden: dice and events
+  are not.
+- **Stochastic** (dice and events) and **strategic** (rivals choose too).
+- **Sequential**: claims and upgrades pay off many turns later.
+- **Static while an agent thinks** (turn-based), with a time limit per decision.
+- **Discrete**: hexes, coins and deeds.
+- **Multi-agent and competitive**: 2-6 seats, any mix of humans and computer players.
+- **Known rules**: the agents may simulate the engine, but not its hidden random numbers.
+
+**Agent types and architectures.** The Inspector shows each computer player's type and architecture
+during a match:
+
+| Agent | Type | Architecture |
+|---|---|---|
+| Wanderer | Random baseline (no use of percepts) | None: a uniform choice among legal deeds |
+| Sentinel | Simple reflex agent | **Subsumption** (Brooks): six condition-action layers in priority order (defend, strike, expand, invest, forage, gather). The highest layer that fires suppresses the ones below it. |
+| Warlord | Utility-based agent | Deliberative: simulates each legal deed once and maximises a utility function of the resulting position |
+| Strategist | Goal-based agent with a world model | Deliberative planning: Monte Carlo simulation of several rounds, with a model of the opponents' play |
+| Tactician | Model-based, utility-based agent | **BDI** (see below) |
+| Oracle | Learning agent | Utility-based, with a utility function learned by self-play |
+
+**The Oracle as a learning agent:**
+
+| Component | In HexQuest |
+|---|---|
+| Performance element | The frozen one-step lookahead that picks deeds during a match |
+| Critic | The final score margin, compared after each training game with what the Oracle predicted |
+| Learning element | The TD(lambda) update of the weights after every training game |
+| Problem generator | Exploration: a random deed 20% of the time at first, falling to 3% |
+
+**The Tactician as a BDI agent (practical reasoning):**
+- **Beliefs** are its profile of every rival: who attacks it, who expands, who hoards, dropouts and
+  deposit changes. It revises them every turn from the public board only.
+- **Desires** are options scored from those beliefs: defend, retaliate, expand, enrich, exploit a dropout
+  and grow.
+- **Intention:** it commits to the strongest desire. It keeps that intention for up to 4 turns while it
+  stays relevant. It reconsiders early when the world changes in a way that matters (it is attacked, a
+  seat drops out, a deposit shifts). This balances being too bold (never reconsidering) against being too
+  cautious (reconsidering every turn).
+- **Means-ends reasoning:** the intention selects the plan, by emphasising the parts of its evaluation
+  that serve it (for example soldiers and exposed borders for "defend"). A one-step lookahead then picks
+  the concrete deed.
+
+**Communication between agents:**
+- **Speech acts.** Every message between the server, the computer players and the human clients carries
+  a FIPA-ACL performative: `request` (a move, a seat change), `agree` / `refuse` (the server's answer),
+  `inform` (new state, events, decisions), `failure` (errors).
+- **Contract Net.** The matchmaker places matches with this protocol: `cfp` to every game server,
+  `propose` / `refuse` bids, `accept-proposal` to the cheapest bid, `reject-proposal` to the others.
+
+**Rational choice between agents (game theory).** The meta-game analysis treats the agents as strategies.
+It covers the payoff matrix, best responses, dominance, Nash equilibria and Pareto optimality (see
+[Agents as strategies](#agents-as-strategies-the-game-theory-view)).
+
+**Retrieval-augmented generation.** Ask the Rulebook:
+1. Checks the question (length limit, control characters removed).
+2. Retrieves the best-matching rulebook passages with BM25. The passages are built from the live rules,
+   so the numbers are always current.
+3. Answers only from those passages and names the sections it used, or says the rulebook does not cover
+   the question.
+
+An optional language model can rewrite the answer. It is told to use only the passages, and if it fails
+or refuses, the quoted answer is used (fail closed).
+
+**Other requirements:**
 
 | Requirement | How it is met |
 |---|---|
-| Several kinds of computer players | Wanderer (random), Warlord (one-step lookahead), Strategist (Monte Carlo planning), Tactician (adapts to each rival during the match), Oracle (learned by self-play) |
 | Fair play | Every computer player sees only what a human sees; dice and events are hidden until they happen; a time limit per decision |
 | Training and evaluation | One command trains several runs, compares them on unseen games with confidence intervals, records every version and deploys only a real improvement |
 | A learning environment | A standard turn-by-turn environment with action masks on the same rules, for training other agents |
 | Reproducible experiments | Seeded matches; every move saved; every match replays exactly; tournaments report win rates with confidence intervals |
-| Agent Inspector | Each decision's candidates and values, thinking time and the Oracle's training curve |
 | Humans and agents together | Any seat human or computer; take over and hand back mid-match; autopilot for absent players; advisor for assisted play |
 
-**Distributed systems**
+### Distributed Systems
 
-| Requirement | How it is met |
+**The system model:**
+- **Partially synchronous.** Messages and processes are usually timely, but not always.
+- **Failures are crashes** (no Byzantine behaviour). They are detected by heartbeats and lease timeouts:
+  a worker that misses its 4-second lease is suspected. A suspicion can be wrong (a slow worker, a cut
+  link), which is why fencing exists (below).
+- **Time.** Leases are measured with each process's own monotonic clock, never compared across machines,
+  so clock drift between machines cannot break them. The order of events in a match comes from the move
+  number, a logical clock, not from wall-clock time.
+
+**Ordering and consistency:**
+- **Total order per match.** The worker that owns a match is its single sequencer: it numbers every move
+  (`seq`) and everyone applies the moves in that order.
+- **Linearisability per match.** A move is saved before it is announced, and only the lease holder may
+  save, so every player sees one history that agrees with real-time order.
+- **CAP choice for matches: consistency.** During a partition, a worker that cannot renew its lease stops
+  its matches (self-fencing). A stale copy that still tries to save is refused by the database (the move
+  number is the fencing token). The match pauses for a few seconds rather than splitting into two
+  histories.
+- **CAP choice for the history pages and the Hall of Fame: availability.** They read a replica or a CRDT
+  and may be a moment behind.
+
+**Course topics:**
+
+| Course topic | In HexQuest |
 |---|---|
-| Authoritative multiplayer server | One copy of each match, moves applied one at a time, saved before they are announced |
-| State synchronisation and turn management | Versioned updates, snapshots after reconnects, stale or duplicate moves refused |
-| Matchmaking for 2-6 players | Find a Match, computer players filling empty seats, placement on the least busy worker |
-| Matches spread over several workers | Leases in Redis, heartbeats, the gateway routing players to the right worker |
-| Persistence, reconnection, failure recovery | Snapshots plus the move log in PostgreSQL; failover to another worker; self-fencing and database fencing; standby matchmaker |
-| Deployment as separate containers | Docker Compose with Redis, PostgreSQL, gateway, matchmaker and a scalable number of workers |
-| Performance evaluation, one worker vs several | The capacity and stress experiments above: response time, throughput, match capacity and recovery time |
+| Client-server and RPC semantics | Moves are requests with ids. Saving the id with the move gives **at-most-once** execution, including across failover. Clients resend until they see a reply, so each move takes effect **exactly once**. |
+| Replication | **State machine replication:** a match is rebuilt on any worker from its snapshot and move log, every state checked by hash. **PostgreSQL primary and hot standby** (streaming replication), with read routing that keeps read-your-writes. |
+| Leader election and coordination | Leases for match ownership and for the active matchmaker (with a standby), heartbeats and self-fencing |
+| Load balancing and task allocation | Contract Net for matchmade matches; power of two choices for lobby matches and recovery |
+| Conflict-free replicated data types | The Hall of Fame: a grow-only counter per champion, merged by taking each server's maximum. Merging is commutative, associative and idempotent. |
+| Distributed machine learning | Data-parallel Oracle training with a parameter server, synchronous (all-reduce) or asynchronous (stale gradients measured) |
+| Authoritative multiplayer server, state sync, turns | One copy of each match; versioned updates; snapshots after reconnects; stale or duplicate moves refused |
+| Matchmaking for 2-6 players | Find a Match; computer players fill empty seats |
+| Persistence, reconnection, failure recovery | Snapshots plus the move log in PostgreSQL; failover to another worker; standby matchmaker |
+| Deployment as separate containers | Docker Compose: Redis, PostgreSQL primary and standby, gateway, matchmaker, a scalable number of workers |
+| Performance evaluation | The capacity and stress experiments above: response time, throughput, match capacity, recovery time |
 
-Testing: 99 automated tests, covering the rules, every agent, saving and replay, the server protocol, seat
-control, reconnects, matchmaking and a real crash of a game server in the middle of a match. A further 2
-tests need PostgreSQL. On every push, GitHub Actions also runs the PostgreSQL tests, the Docker build, the
-full Docker deployment, and a test that kills a worker container under load.
+Testing: 118 automated tests. They cover the rules, every agent (including the subsumption layers and
+the BDI commitment), saving and replay, the server protocol and its performatives, exactly-once moves
+after a restart, the CRDT's merge laws, replica read routing, the rulebook answers, the game-theory
+solution concepts, parameter-server training, seat control, reconnects, matchmaking by Contract Net and a
+real crash of a game server in the middle of a match. A further 2 tests need PostgreSQL. On every push,
+GitHub Actions also runs the PostgreSQL tests, the Docker build, the full Docker deployment, and a test
+that kills a worker container under load.
 
 ---
 

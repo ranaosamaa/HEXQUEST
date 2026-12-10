@@ -16,12 +16,15 @@ HTTP (read-only, used by the Unity menus, the agent inspector and operations):
     GET /matches?limit=&status=    saved matches, newest first
     GET /matches/{id}              full record: seats, actions, events, seat changes, decisions
     GET /matches/{id}/replay       frames for the replay viewer (re-simulated, hash-checked)
+    GET /halloffame                wins per champion, merged from every server's CRDT replica
+    GET /rules/ask?q=              "Ask the Rulebook": retrieval-augmented answer with its sources
+    GET /agents/types              where every agent sits in the agent taxonomy (inspector, documentation)
 
 WebSocket messages: see protocol.py. QUEUE / CANCEL_QUEUE (matchmaking) are handled here by an
 in-process matchmaker; in the distributed deployment the gateway hands them to the matchmaker service.
 
-Environment: HEXQUEST_DB (SQLite path or postgresql:// URL), HEXQUEST_AGENT_DELAY (seconds between agent
-moves), HEXQUEST_LOG_LEVEL.
+Environment: HEXQUEST_DB (SQLite path or postgresql:// URL), HEXQUEST_READ_DB (optional hot-standby replica
+for the read-only routes), HEXQUEST_AGENT_DELAY (seconds between agent moves), HEXQUEST_LOG_LEVEL.
 """
 import asyncio
 import csv
@@ -37,10 +40,12 @@ from typing import Awaitable, Callable, Dict, List, Optional
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
 from .. import matchmaking as MM
-from ..agents import CATALOGUE, display_name
+from ..agents import AGENT_TYPES, CATALOGUE, LEARNING_AGENT_COMPONENTS, display_name
+from ..crdt import HALL_OF_FAME, merged
+from .. import rulebook
 from ..agents.model_io import resolve_model
 from ..rules import RULES_VERSION
-from ..store import DEFAULT_DB, MatchStore, redact, replay_frames
+from ..store import DEFAULT_DB, MatchStore, read_store, redact, replay_frames
 from . import protocol as P
 from .session import Conn, MatchManager
 
@@ -132,15 +137,39 @@ def _replay_payload(store: MatchStore, match_id: str) -> dict:
             "final_scores": match["final_scores"], "seat_changes": len(store.seat_changes(match_id))}
 
 
-def add_read_routes(app: FastAPI, store: MatchStore) -> None:
+def add_read_routes(app: FastAPI, store, live_states: Optional[Callable[[], Awaitable[List[dict]]]] = None) -> None:
     """Read-only HTTP used by the Unity menus, the inspector and operations. Served by the single-process
-    server and by the gateway (which reads the shared database)."""
+    server and by the gateway (which reads the shared database). `store` may be a ReplicaReads (hot standby).
+    `live_states` returns CRDT replica states that may be newer than the saved ones (this server's own
+    replica, or what the workers gossip through Redis)."""
 
     @app.get("/agents")
     async def agents():
         _, model = resolve_model()
-        return {"agents": [{"spec": k, "description": v, "model_version": model if k == "learner" else ""}
+        return {"agents": [{"spec": k, "name": display_name(k), "description": v,
+                            "agent_type": AGENT_TYPES[k]["type"], "architecture": AGENT_TYPES[k]["architecture"],
+                            "model_version": model if k == "learner" else ""}
                            for k, v in CATALOGUE.items()]}
+
+    @app.get("/agents/types")
+    async def agent_types():
+        return {"types": [{"spec": k, "name": display_name(k), **v} for k, v in AGENT_TYPES.items()],
+                "learning_agent": LEARNING_AGENT_COMPONENTS}
+
+    @app.get("/halloffame")
+    async def hall_of_fame():
+        states = list(store.load_crdt(HALL_OF_FAME))
+        if live_states is not None:
+            try:
+                states += await live_states()
+            except Exception:
+                log.warning("live hall of fame states unavailable", exc_info=True)
+        hall = merged(states)
+        return {"leaders": hall.leaderboard(), "replicas": hall.replicas()}
+
+    @app.get("/rules/ask")
+    async def rules_ask(q: str = ""):
+        return await asyncio.get_running_loop().run_in_executor(None, rulebook.ask, q)
 
     @app.get("/models")
     async def models():
@@ -286,7 +315,8 @@ def create_app(agent_delay: float = 1.2, db: Optional[str] = None, ownership=Non
                 "rules_version": RULES_VERSION, "protocol_version": P.PROTOCOL_VERSION,
                 "db": "ok" if db_ok else "error", "db_kind": store.kind,
                 "uptime_s": round(time.time() - stats["started"]),
-                "matches_live": len(manager.live())}
+                "matches_live": len(manager.live()),
+                **({"read_replica": reads.status()} if reads is not store else {})}
 
     @app.get("/metrics")
     async def metrics():
@@ -298,7 +328,11 @@ def create_app(agent_delay: float = 1.2, db: Optional[str] = None, ownership=Non
                 "matchmaking": {**matchmaker.counters, "waiting": len(matchmaker.waiting),
                                 "wait_p50_s": round(waits[len(waits) // 2], 2) if waits else 0.0}}
 
-    add_read_routes(app, store)
+    async def own_hall():
+        return [manager.hall.state()]
+
+    reads = read_store(store)
+    add_read_routes(app, reads, own_hall)
 
     @app.websocket("/ws")
     async def ws_endpoint(websocket: WebSocket):

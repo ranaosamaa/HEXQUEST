@@ -46,6 +46,7 @@ def build_server() -> None:
          "--add-data", f"{BACKEND / 'models'}{sep}models",
          "--collect-submodules", "hexquest", "--collect-submodules", "uvicorn",
          "--collect-submodules", "websockets", "--collect-submodules", "fakeredis", "--collect-data", "fakeredis",
+         "--exclude-module", "matplotlib",          # charts are a development tool; the game server never draws
          BACKEND / "hexquest_server.py"], cwd=BACKEND)
     exe = BACKEND / "dist" / "hexquest-server" / ("hexquest-server.exe" if os.name == "nt" else "hexquest-server")
     out = subprocess.run([str(exe), "help"], capture_output=True, text=True, timeout=120)

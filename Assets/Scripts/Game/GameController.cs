@@ -431,6 +431,8 @@ namespace HexQuest
             if (state == null || !InputEnabled) return;
             if (!IsMyTurn || awaitingServer) return;
             if (hud.Dice.AwaitingRoll) return;                 // the dice tray owns Space / Enter / Esc now
+            var focused = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+            if (focused != null && focused.GetComponent<UnityEngine.UI.InputField>() != null) return;   // typing, not playing
 
             if (Input.GetKeyDown(KeyCode.Space)) SubmitPass();
             for (int i = 0; i < HudController.CardOrder.Length; i++)

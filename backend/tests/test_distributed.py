@@ -284,6 +284,9 @@ def test_matchmaking_through_the_gateway(tmp_path, monkeypatch):
             assert [p["seat_type"] for p in sa["players"]] == [1, 1, 2]   # two humans + one filled agent seat
             stats = await cl.coord().mm_stats()
             assert stats["matches"] == 1 and stats["players_matched"] == 2
+            # placed by Contract Net: both live workers bid, the cheapest won
+            assert cl.mm.counters["cfps"] >= 1 and cl.mm.counters["proposals"] >= 2
+            assert {b["worker"] for b in cl.mm.last_auction["bids"]} == {"w1", "w2"}
         finally:
             await cl.stop()
     asyncio.run(main())

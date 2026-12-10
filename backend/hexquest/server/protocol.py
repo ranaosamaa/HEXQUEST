@@ -24,6 +24,20 @@ Client -> server
     SEAT_REQUEST {match_id, seat, change: takeover | handback | spectate, request_id}
     SYNC         ask for a fresh SNAPSHOT
     PING / HEARTBEAT
+
+Speech acts (agent communication, FIPA ACL / KQML): every message also carries a "performative" field
+that names the communicative act it performs, so the protocol reads as a conversation between agents
+(the server, each AI agent and each human client are all participants):
+
+    request           ACTION, START, JOIN, SEAT_REQUEST, SYNC, QUEUE      "please do this"
+    agree / refuse    RESULT accepted / RESULT rejected (with the reason)  the answer to a request
+    inform            STATE, SNAPSHOT, EVENT, DECISION, SEAT_UPDATE, ...   "this is now true"
+    failure           ERROR                                                "I tried and could not"
+    query-ref         PING / HEARTBEAT                                     "are you there?"
+    cfp / propose     the matchmaker's Contract Net (dist/matchmaker.py)   call for proposals, bids
+    accept-proposal / reject-proposal                                      the award and the losers
+
+The field is informational: dispatch still uses "type", and clients that do not know the field ignore it.
 """
 from functools import lru_cache
 from typing import List, Optional
@@ -32,6 +46,31 @@ from ..engine import GameState, attack_dice, legal_actions, scores
 from ..rules import ACTION_NAMES, ATTACK, CLAIM, GATHER, MOVE, PASS, REINFORCE, UPGRADE
 
 PROTOCOL_VERSION = 2
+
+PERFORMATIVES = {
+    "ACTION": "request", "START": "request", "JOIN": "request", "SEAT_REQUEST": "request", "SYNC": "request",
+    "QUEUE": "request", "CANCEL_QUEUE": "cancel", "PING": "query-ref", "HEARTBEAT": "query-ref",
+    "STATE": "inform", "SNAPSHOT": "inform", "EVENT": "inform", "DECISION": "inform", "JOINED": "inform",
+    "SEAT_UPDATE": "inform", "PONG": "inform", "QUEUE_STATUS": "inform", "MATCH_FOUND": "inform",
+    "NOTICE": "inform", "ERROR": "failure",
+}
+
+
+def performative(msg: dict) -> str:
+    """FIPA-ACL performative of a message. RESULT is the answer to a request: agree or refuse."""
+    kind = msg.get("type", "")
+    if kind == "RESULT":
+        return "agree" if msg.get("accepted") else "refuse"
+    if kind == "SEAT_UPDATE" and msg.get("accepted") is False:
+        return "refuse"
+    return PERFORMATIVES.get(kind, "inform")
+
+
+def stamp(msg: dict) -> dict:
+    """Add the performative (in place, idempotent) and return the message."""
+    if isinstance(msg, dict) and "performative" not in msg:
+        msg["performative"] = performative(msg)
+    return msg
 SEAT_EMPTY, SEAT_HUMAN, SEAT_AGENT = 0, 1, 2
 POSITIONAL = (MOVE, CLAIM, REINFORCE, ATTACK)
 
@@ -206,8 +245,11 @@ def _label(s: GameState, a) -> str:
 
 
 def decision_message(s_before: GameState, seat: int, controller_id: str, actor_type: str, model_version: str,
-                     latency: float, trace: dict, failure: Optional[str], seq: int) -> dict:
-    """Agent decision for the inspector. Candidates are [type, src, dst, value] rows from the trace."""
+                     latency: float, trace: dict, failure: Optional[str], seq: int, agent_name: str = "") -> dict:
+    """Agent decision for the inspector. Candidates are [type, src, dst, value] rows from the trace.
+    agent_name (the spec, e.g. "adaptive") adds where the agent sits in the agent taxonomy."""
+    from ..agents import agent_type
+    kind = agent_type(agent_name) if agent_name else {"type": "", "architecture": "", "note": ""}
     cands = []
     for row in trace.get("candidates", []) or []:
         atype, src, dst, value = row
@@ -238,7 +280,8 @@ def decision_message(s_before: GameState, seat: int, controller_id: str, actor_t
         summary = "explored at random" if trace.get("explore") else "decided"
     return {"type": "DECISION", "seat": seat, "seq": seq, "turn_id": turn_id(s_before), "round": s_before.round,
             "controller_id": controller_id, "actor_type": actor_type, "model_version": model_version or "",
-            "latency_ms": round(latency * 1000.0, 2), "summary": summary, "candidates": cands, "details": details}
+            "latency_ms": round(latency * 1000.0, 2), "summary": summary, "candidates": cands, "details": details,
+            "agent_type": kind["type"], "architecture": kind["architecture"], "agent_note": kind["note"]}
 
 
 def seat_update_message(match_id: str, seat: int, previous: str, new: str, controller_id: str, agent_spec: str,

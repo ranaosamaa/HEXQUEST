@@ -10,7 +10,8 @@ namespace HexQuest
     /// Agent inspector (proposal section 10): for every seat its controller, agent and model version and
     /// decision latency; for the selected seat its latest decision - the shortlist of candidate actions with
     /// their values (Greedy / Learner: one-step values, Planner: rollout averages), and the trace details
-    /// (Adaptive: its opponent profile and re-weighted features). Below, the deployed Learner's training
+    /// (Tactician: its BDI beliefs, desires and committed intention; Sentinel: which subsumption layer fired and
+    /// which it suppressed), and where the agent sits in the agent taxonomy. Below, the deployed Learner's training
     /// curve, fetched read-only from the server. Everything shown comes from the server; nothing here
     /// influences play.
     /// </summary>
@@ -170,12 +171,19 @@ namespace HexQuest
 
             var sb = new StringBuilder();
             sb.Append("<color=#F5C451>").Append(d.controller_id).Append("</color>  (").Append(d.actor_type).Append(")\n");
+            if (!string.IsNullOrEmpty(d.agent_type))
+            {
+                sb.Append("<color=#9FD3FF>").Append(d.agent_type);
+                if (!string.IsNullOrEmpty(d.architecture)) sb.Append("  -  ").Append(d.architecture);
+                sb.Append("</color>\n");
+            }
             if (!string.IsNullOrEmpty(d.model_version)) sb.Append("model ").Append(d.model_version).Append('\n');
             sb.Append("latency ").Append(d.latency_ms.ToString("0.0")).Append(" ms\n");
             sb.Append("chose: ").Append(d.summary).Append("\n\n");
             int shown = 0;
             foreach (var kv in d.details)
             {
+                if (kv.key.EndsWith("architecture")) continue;          // already in the header line
                 if (shown++ >= 16) { sb.Append("..."); break; }
                 sb.Append(kv.key).Append(": <color=#B7A98B>").Append(kv.value).Append("</color>\n");
             }

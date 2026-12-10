@@ -39,7 +39,7 @@ from .. import matchmaking as MM
 from ..rules import RULES_VERSION
 from ..server import protocol as P
 from ..server.app import add_read_routes, json_line_logging
-from ..store import DEFAULT_DB, MatchStore, redact
+from ..store import read_store, DEFAULT_DB, MatchStore, redact
 from .coord import Coordinator, pick_worker
 
 log = logging.getLogger("hexquest.gateway")
@@ -79,7 +79,7 @@ class ClientSession:
                 if isinstance(msg, str):
                     await self.client.send_text(msg)
                 else:
-                    await self.client.send_json(msg)
+                    await self.client.send_json(P.stamp(msg))
         except Exception:
             self.closed = True
 
@@ -412,7 +412,8 @@ def create_gateway_app(coord: Coordinator, db: Optional[str] = None, gateway_id:
                 "rules_version": RULES_VERSION, "protocol_version": P.PROTOCOL_VERSION,
                 "redis": "ok" if redis_ok else "error", "db": "ok" if db_ok else "error", "db_kind": store.kind,
                 "workers": len(workers), "uptime_s": round(time.time() - gw.started),
-                "matches_live": sum(int(w.get("matches_live", 0)) for w in workers)}
+                "matches_live": sum(int(w.get("matches_live", 0)) for w in workers),
+                **({"read_replica": app.state.reads.status()} if app.state.reads is not store else {})}
 
     @app.get("/metrics")
     async def metrics():
@@ -432,7 +433,12 @@ def create_gateway_app(coord: Coordinator, db: Optional[str] = None, gateway_id:
     async def cluster():
         return await gw.cluster()
 
-    add_read_routes(app, store)
+    async def gossiped_hall():
+        return await coord.crdt_states("hall_of_fame")
+
+    reads = read_store(store)
+    app.state.reads = reads
+    add_read_routes(app, reads, gossiped_hall)
 
     @app.websocket("/ws")
     async def ws_endpoint(websocket: WebSocket):

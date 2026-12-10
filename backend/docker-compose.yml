@@ -3,9 +3,14 @@
 #   docker compose logs -f gateway worker matchmaker    structured JSON logs
 #   docker compose kill worker                          failure demo (README, "Failure demonstrations")
 #   docker compose exec postgres pg_dump -U hexquest hexquest > backup.sql
+#   docker compose exec postgres-standby psql -U hexquest -c "select pg_is_in_recovery()"   -> t (hot standby)
+# PostgreSQL runs as a primary + hot standby (streaming replication). Every write goes to the primary; the
+# gateway's read-only pages (Chronicles, replays, Hall of Fame) read the standby (HEXQUEST_READ_DB).
+# The standby is created on first start; after changing this file run "docker compose down -v" once.
 # Clients (Unity) connect to the gateway: ws://<host>:8765/ws
 x-env: &env
   HEXQUEST_DB: postgresql://hexquest:hexquest@postgres:5432/hexquest
+  HEXQUEST_READ_DB: postgresql://hexquest:hexquest@postgres-standby:5432/hexquest
   HEXQUEST_REDIS: redis://redis:6379/0
   HEXQUEST_AGENT_DELAY: "${HEXQUEST_AGENT_DELAY:-1.2}"
   HEXQUEST_LOG_LEVEL: INFO
@@ -22,11 +27,24 @@ services:
   redis:
     image: redis:7-alpine
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, retries: 30 }
-  postgres:
+  postgres:                     # primary: every write
     image: postgres:16-alpine
-    environment: { POSTGRES_USER: hexquest, POSTGRES_PASSWORD: hexquest, POSTGRES_DB: hexquest }
-    volumes: [hexquest-pg:/var/lib/postgresql/data]
+    environment: { POSTGRES_USER: hexquest, POSTGRES_PASSWORD: hexquest, POSTGRES_DB: hexquest,
+                   REPLICATION_PASSWORD: replicator }
+    command: ["postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "max_replication_slots=5"]
+    volumes:
+      - hexquest-pg:/var/lib/postgresql/data
+      - ./deploy/postgres-primary-init.sh:/docker-entrypoint-initdb.d/10-replication.sh:ro
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U hexquest"], interval: 2s, retries: 30 }
+  postgres-standby:             # hot standby: streams the primary's WAL, serves read-only queries
+    image: postgres:16-alpine
+    entrypoint: ["sh", "/deploy/postgres-standby.sh"]
+    environment: { REPLICATION_PASSWORD: replicator }
+    volumes:
+      - hexquest-pg-standby:/var/lib/postgresql/data
+      - ./deploy:/deploy:ro
+    depends_on: { postgres: { condition: service_healthy } }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U hexquest"], interval: 2s, retries: 60 }
   gateway:
     <<: *app
     command: ["python", "-m", "hexquest.cluster", "gateway", "--port", "8765"]
@@ -44,3 +62,4 @@ services:
 
 volumes:
   hexquest-pg:
+  hexquest-pg-standby:
