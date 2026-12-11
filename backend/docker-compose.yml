@@ -14,6 +14,10 @@ x-env: &env
   HEXQUEST_REDIS: redis://redis:6379/0
   HEXQUEST_AGENT_DELAY: "${HEXQUEST_AGENT_DELAY:-1.2}"
   HEXQUEST_LOG_LEVEL: INFO
+  # The LLM style coach (hexquest/llm.py). Compose reads these from backend/.env or the shell; never baked
+  # into the image (.dockerignore excludes .env). Without a key the agents use the rule coach.
+  GROQ_API_KEY: "${GROQ_API_KEY:-}"
+  GROQ_MODEL: "${GROQ_MODEL:-openai/gpt-oss-120b}"
 
 x-app: &app
   build: .

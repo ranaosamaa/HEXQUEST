@@ -6,7 +6,9 @@ part of the code.
 
     backend/.venv/Scripts/python tools/make_docs_pdf.py
 """
+import json
 import math
+import os
 import re
 from pathlib import Path
 
@@ -24,6 +26,9 @@ from reportlab.platypus.tableofcontents import TableOfContents
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "HexQuest-Documentation.pdf"
 FONTS = ROOT / "Assets" / "Resources" / "Fonts"
+# Team and supervisors for the cover. Kept outside the repository (it is public): the folder that holds
+# HEXQUEST, or the file named by HEXQUEST_TEAM. Without it the cover has no names.
+TEAM = Path(os.environ.get("HEXQUEST_TEAM", ROOT.parent / "team.json"))
 
 NAVY, NIGHT, PANEL = colors.HexColor("#16213E"), colors.HexColor("#0B1022"), colors.HexColor("#24345E")
 GOLD, AMBER, CREAM = colors.HexColor("#F5C451"), colors.HexColor("#8A5A12"), colors.HexColor("#F6E7C1")
@@ -100,9 +105,40 @@ def cover(c, doc):
     c.setFont("Philo", 10.5)
     c.drawCentredString(W / 2, H - 158 * mm, "The game, its computer players and its distributed game server,")
     c.drawCentredString(W / 2, H - 164 * mm, "and how to set up, run and build all of it")
+    team = load_team()
+    if team:
+        y = H - 184 * mm
+        if team.get("supervisors"):
+            c.setFillColor(AMBER)
+            c.setFont("Philo-B", 11)
+            c.drawCentredString(W / 2, y, "Supervised by")
+            c.setFillColor(INK)
+            c.setFont("Philo", 11)
+            for name in team["supervisors"]:
+                y -= 6 * mm
+                c.drawCentredString(W / 2, y, name)
+            y -= 12 * mm
+        if team.get("students"):
+            c.setFillColor(AMBER)
+            c.setFont("Philo-B", 11)
+            c.drawCentredString(W / 2, y, "Prepared by")
+            for name, sid in team["students"]:
+                y -= 6 * mm
+                c.setFillColor(INK)
+                c.setFont("Philo", 11)
+                c.drawRightString(W / 2 + 14 * mm, y, name)          # names end, IDs start, at one column
+                c.setFillColor(SOFT)
+                c.drawString(W / 2 + 18 * mm, y, sid)
     c.setFont("Philo", 9)
     c.drawCentredString(W / 2, 20 * mm, "Rules version 1.1.0  -  Intelligent Agents & Distributed Systems projects")
     c.restoreState()
+
+
+def load_team() -> dict:
+    try:
+        return json.loads(TEAM.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def page(c, doc):
@@ -358,9 +394,10 @@ APPENDIX = [
         ("agents/random_agent.py", "Wanderer: any legal action at random."),
         ("agents/greedy.py", "Warlord: tries every legal action one step ahead and keeps the best by the shared evaluator."),
         ("agents/planner.py", "Strategist: shortlists the best actions, then plays many possible futures of each (Monte Carlo rollouts) and picks the best average."),
-        ("agents/reactive.py", "Sentinel: a subsumption agent; six reflex layers in priority order, the first that fires wins."),
         ("agents/adaptive.py", "Tactician: a BDI agent; beliefs about each rival, scored desires, an intention it commits to for a few turns, and a plan that re-weights its judgement."),
         ("agents/learner.py, model_io.py", "Oracle: the Warlord's lookahead with weights learned by self-play; loads and verifies the trained model and falls back safely if it is damaged."),
+        ("agents/styled.py", "The style coach: a StyledAgent plays a seat in one of four styles and asks its coach (an LLM, or fixed rules) every few rounds which style to use."),
+        ("llm.py", "The Groq client for the style coach and the rulebook; reads GROQ_API_KEY from the environment or a .env file."),
         ("agents/features.py, common.py, base.py", "The shared position evaluator, helpers and the agent interface; the lobby names and agent types of every agent."),
         ("learn/distributed.py", "Oracle training on several processes with a parameter server, synchronous or asynchronous."),
         ("gametheory.py", "Plays every pair of agents and finds best responses, dominated agents and Nash equilibria."),

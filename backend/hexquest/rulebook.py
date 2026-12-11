@@ -34,7 +34,7 @@ from .rules import RulesConfig
 MAX_QUESTION = 200
 MIN_SCORE = 1.2               # below this the rulebook is considered silent on the question
 LLM_URL = os.environ.get("HEXQUEST_LLM_URL", "https://api.groq.com/openai/v1/chat/completions")
-LLM_MODEL = os.environ.get("HEXQUEST_LLM_MODEL", "llama-3.1-8b-instant")
+LLM_MODEL = os.environ.get("HEXQUEST_LLM_MODEL", "openai/gpt-oss-20b")
 
 
 def corpus(cfg: Optional[RulesConfig] = None) -> List[Tuple[str, str]]:
@@ -103,8 +103,7 @@ def corpus(cfg: Optional[RulesConfig] = None) -> List[Tuple[str, str]]:
          "effect from the next turn. Friends join an open seat with the match code from the main menu, and "
          "spectators can watch without a seat."),
         ("Opponents",
-         "Wanderer plays at random. Sentinel follows fixed reflex rules: defend, strike, expand, invest, forage, "
-         "gather. Warlord takes the best immediate gain. Strategist simulates many futures before choosing. "
+         "Wanderer plays at random. Warlord takes the best immediate gain. Strategist simulates many futures before choosing. "
          "Tactician watches its rivals, commits to an intention such as defend or expand and adapts during the "
          "match. Oracle plays with judgement learned from thousands of self-play games."),
         ("Chronicles and replays",
@@ -205,7 +204,11 @@ def extractive_answer(question: str, passages: List[Tuple[str, str]], max_senten
 
 
 def _llm_key() -> str:
-    return os.environ.get("HEXQUEST_LLM_API_KEY") or os.environ.get("GROQ_API_KEY") or ""
+    """The same key as the agents' style coach: the environment or a .env file (see hexquest/llm.py)."""
+    from .llm import setting
+    if setting("HEXQUEST_LLM", "on").lower() in ("off", "0", "false", "no"):
+        return ""
+    return setting("HEXQUEST_LLM_API_KEY") or setting("GROQ_API_KEY")
 
 
 def llm_answer(question: str, passages: List[Tuple[str, str]], timeout: float = 8.0) -> Optional[str]:
@@ -213,13 +216,15 @@ def llm_answer(question: str, passages: List[Tuple[str, str]], timeout: float = 
     if not key:
         return None
     context = "\n\n".join(f"[{title}] {text}" for title, text in passages)
-    body = {"model": LLM_MODEL, "temperature": 0, "max_tokens": 180, "messages": [
+    from .llm import reasoning_options
+    body = {"model": LLM_MODEL, "temperature": 0, "max_tokens": 400, **reasoning_options(LLM_MODEL), "messages": [
         {"role": "system", "content": "You answer questions about the board game HexQuest. Use ONLY the rulebook "
                                       "passages provided. If they do not contain the answer, reply exactly: "
                                       "NOT_IN_RULEBOOK. Answer in at most three sentences."},
         {"role": "user", "content": f"Rulebook passages:\n{context}\n\nQuestion: {question}"}]}
     req = urllib.request.Request(LLM_URL, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                                          "User-Agent": "hexquest-server/1.1"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             text = json.loads(resp.read())["choices"][0]["message"]["content"].strip()

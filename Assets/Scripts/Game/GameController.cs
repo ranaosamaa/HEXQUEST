@@ -294,6 +294,11 @@ namespace HexQuest
 
         void OnEvent(EventMessage e)
         {
+            if (e.kind == "style_change")               // a coached agent changed its playing style
+            {
+                hud.AddFeed("<color=#" + Palette.Hex(Palette.ForPlayer(e.seat)) + ">STYLE</color>  " + e.summary);
+                return;
+            }
             hud.AddFeed("<color=#" + Palette.Hex(Palette.Gold) + ">EVENT</color>  " + e.summary);
             if (!grid.IsBuilt) return;
             AudioManager.PlaySfx(e.kind == "blocked_cells" ? "block" : "upgrade", 0.7f);

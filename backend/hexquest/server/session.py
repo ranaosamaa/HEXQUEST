@@ -43,7 +43,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Awaitable, Callable, Dict, List, Optional
 
-from ..agents import display_name, make_agent
+from ..agents import REGISTRY, base_spec, display_name, make_agent, seat_agent
 from ..crdt import HALL_OF_FAME, HallOfFame
 from ..agents.greedy import GreedyAgent
 from ..engine import (apply_action, drop_player, events_for_round, new_game, observation, legal_actions,
@@ -597,6 +597,10 @@ class Match:
             self.thinking = None
         await self._apply(seat, action, actor_type, agent=agent, failure=failure, latency=latency, trace=trace)
         st = self.seats[seat]
+        change = agent.pop_style_change() if hasattr(agent, "pop_style_change") else None
+        if change is not None:
+            self.event_id += 1
+            await self.broadcast(P.style_message(seat, st.name, change, self.event_id, change["round"]))
         if failure and actor_type == "agent":
             st.failures += 1
             if st.failures >= MAX_AGENT_FAILURES and self.state.active[seat] and not self.state.done:
@@ -812,6 +816,12 @@ def _agent_names(kinds: List[tuple]) -> Dict[int, str]:
     return out
 
 
+def coach_setting(value) -> str:
+    """The lobby's style coach: "llm" (Groq, falling back to rules), "rules" or "off"."""
+    v = str(value or "off").strip().lower()
+    return v if v in ("llm", "rules", "off") else "off"
+
+
 def parse_seats(start: dict, n: int) -> List[tuple]:
     """[(kind, spec), ...] from START. New form: seats=["human", "agent:planner", "human", ...].
     Legacy form (agents list): seat 0 is the human host, the rest are agents."""
@@ -933,16 +943,18 @@ class MatchManager:
             "assistance": bool(start.get("assistance", False)),
             "takeover": str(start.get("takeover", "host")),
             "experiment": bool(start.get("experiment", False)),
+            "style_coach": coach_setting(start.get("style_coach", "off")),   # the lobby sends "llm"
         }
         if settings["experiment"]:
             settings["assistance"] = False       # assisted games never count as experiments
 
-        kinds = parse_seats(start, n)
+        kinds = [(k, sp if k != "agent" or base_spec(sp) in REGISTRY else "greedy")   # unknown agents -> Warlord
+                 for k, sp in parse_seats(start, n)]
         agent_names = _agent_names(kinds)
         seats = []
         for i, (kind, spec) in enumerate(kinds):
             if kind == "agent":
-                agent = make_agent(spec, seed)
+                agent = seat_agent(spec, seed, settings["style_coach"])
                 agent.reset({"seat": i, "n_players": n, "seed": seed})
                 seats.append(Seat("agent", agent_names[i], agent, spec))
             else:
@@ -1007,7 +1019,9 @@ class MatchManager:
             spec_entry = (settings.get("seat_specs") or [])[i] if i < len(settings.get("seat_specs") or []) else "human"
             if row["controller_type"] == "agent":
                 spec = spec_entry[6:] if spec_entry.startswith("agent:") else (row["agent_name"] or "greedy")
-                agent = make_agent(spec, rec["map_seed"])
+                if base_spec(spec) not in REGISTRY:          # an agent this version no longer has
+                    spec = "greedy"
+                agent = seat_agent(spec, rec["map_seed"], coach_setting(settings.get("style_coach", "off")))
                 agent.reset({"seat": i, "n_players": state.n, "seed": rec["map_seed"]})
                 saved = names[i] if i < len(names) and names[i] else _seat_name("agent", spec, i, "", False)
                 seats.append(Seat("agent", saved, agent, spec))

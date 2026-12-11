@@ -14,7 +14,8 @@ namespace HexQuest
     /// </summary>
     public class AppFlow : MonoBehaviour
     {
-        [Serializable] class Health { public bool ok; public string rules_version; }
+        [Serializable] class LlmInfo { public bool configured; public string model; }
+        [Serializable] class Health { public bool ok; public string rules_version; public LlmInfo llm; }
 
         Camera cam;
         CameraController camCtrl;
@@ -32,6 +33,7 @@ namespace HexQuest
         LobbyScreen lobby;
         SettingsScreen settings;
         HowToScreen howTo;
+        AgentsScreen agentsInfo;
         PauseScreen pause;
         GameOverScreen gameOver;
         DialogScreen dialog;
@@ -130,6 +132,16 @@ namespace HexQuest
             while (launcher != null && launcher.Starting) yield return null;
             yield return Shot(dir, "01_main_menu");
 
+            PushOverlay(agentsInfo);
+            agentsInfo.ShowPage(3);
+            yield return Wait(1f);
+            yield return Shot(dir, "09_the_agents");
+            agentsInfo.ShowPage(6);
+            yield return Wait(0.6f);
+            yield return Shot(dir, "10_style_coach");
+            agentsInfo.Close(0f);
+            yield return Wait(0.6f);
+
             Go(() => { menu.Close(0f); lobby.Open(); bg.SetDim(0.38f); });
             yield return Wait(5f);
             yield return Shot(dir, "02_lobby");
@@ -225,6 +237,7 @@ namespace HexQuest
             replayList = Screen_<ReplayListScreen>(ui);
             replayBar = Screen_<ReplayBarScreen>(ui);
             howTo = Screen_<HowToScreen>(ui);
+            agentsInfo = Screen_<AgentsScreen>(ui);
             settings = Screen_<SettingsScreen>(ui);
             join = Screen_<JoinScreen>(ui);
             find = Screen_<MatchmakingScreen>(ui);
@@ -246,6 +259,7 @@ namespace HexQuest
             };
             menu.ReplaysClicked = () => Go(() => { menu.Close(0f); replayList.Open(); bg.SetDim(0.38f); });
             menu.HowToClicked = () => PushOverlay(howTo);
+            menu.AgentsClicked = () => PushOverlay(agentsInfo);
             menu.SettingsClicked = () => PushOverlay(settings);
             menu.QuitClicked = Quit;
 
@@ -272,6 +286,7 @@ namespace HexQuest
             };
 
             howTo.CloseClicked = () => howTo.Close();
+            agentsInfo.CloseClicked = () => agentsInfo.Close();
             howTo.AskRulebook = (q, done) =>
             {
                 if (UserSettings.UseMock) { done(null, "offline mode"); return; }
@@ -302,7 +317,7 @@ namespace HexQuest
             gameOver.MenuClicked = () => Go(() => { ShowMainMenuNow(); });
 
             // screens remove themselves from the overlay stack when they close
-            foreach (var s in new UiScreen[] { howTo, settings, pause, gameOver, dialog, join, find, inspector })
+            foreach (var s in new UiScreen[] { howTo, agentsInfo, settings, pause, gameOver, dialog, join, find, inspector })
             {
                 var captured = s;
                 s.Closed += () => overlays.Remove(captured);
@@ -626,6 +641,7 @@ namespace HexQuest
                 {
                     var h = JsonUtility.FromJson<Health>(req.downloadHandler.text);
                     done(true, "Server online  -  rules v" + (h != null ? h.rules_version : "?"));
+                    if (h != null && h.llm != null && lobby != null) lobby.SetCoachNote(h.llm.configured, h.llm.model);
                 }
                 else
                     done(false, "Server not reachable. Start it, or enable offline mode in Settings.");

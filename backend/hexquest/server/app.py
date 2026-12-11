@@ -42,7 +42,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from .. import matchmaking as MM
 from ..agents import AGENT_TYPES, CATALOGUE, LEARNING_AGENT_COMPONENTS, display_name
 from ..crdt import HALL_OF_FAME, merged
-from .. import rulebook
+from .. import llm, rulebook
 from ..agents.model_io import resolve_model
 from ..rules import RULES_VERSION
 from ..store import DEFAULT_DB, MatchStore, read_store, redact, replay_frames
@@ -316,6 +316,7 @@ def create_app(agent_delay: float = 1.2, db: Optional[str] = None, ownership=Non
                 "db": "ok" if db_ok else "error", "db_kind": store.kind,
                 "uptime_s": round(time.time() - stats["started"]),
                 "matches_live": len(manager.live()),
+                "llm": llm.status(),
                 **({"read_replica": reads.status()} if reads is not store else {})}
 
     @app.get("/metrics")

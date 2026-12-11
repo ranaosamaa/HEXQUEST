@@ -10,8 +10,8 @@ namespace HexQuest
     /// Agent inspector (proposal section 10): for every seat its controller, agent and model version and
     /// decision latency; for the selected seat its latest decision - the shortlist of candidate actions with
     /// their values (Greedy / Learner: one-step values, Planner: rollout averages), and the trace details
-    /// (Tactician: its BDI beliefs, desires and committed intention; Sentinel: which subsumption layer fired and
-    /// which it suppressed), and where the agent sits in the agent taxonomy. Below, the deployed Learner's training
+    /// (Tactician: its BDI beliefs, desires and committed intention; a coached agent: its current style, the coach
+    /// and the reason it gave), and where the agent sits in the agent taxonomy. Below, the deployed Learner's training
     /// curve, fetched read-only from the server. Everything shown comes from the server; nothing here
     /// influences play.
     /// </summary>

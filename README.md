@@ -15,6 +15,8 @@ and keeps every match going when one of its machines fails.
 | A match in progress: your territory is blue, the computer players own the other colours | The lobby: choose the opponents, the map and the match options |
 | ![The Agent Inspector](images/06_agent_inspector.png) | ![Find a Match](images/03_find_a_match.png) |
 | The Agent Inspector: what each computer player considered and how long it thought | Find a Match: the server puts waiting players together |
+| ![The Agents](images/09_the_agents.png) | ![The style coach](images/10_style_coach.png) |
+| The Agents (main menu): how each computer player plays | How the style coach changes an agent's style during a match |
 
 ![Chronicles](images/07_chronicles.png)
 *Chronicles: every match ever played can be replayed move by move.*
@@ -25,20 +27,21 @@ and keeps every match going when one of its machines fails.
 
 1. [How the game works](#how-the-game-works)
 2. [The computer opponents](#the-computer-opponents)
-3. [Playing together and other features](#playing-together-and-other-features)
-4. [Quick start: the downloadable game](#quick-start-the-downloadable-game)
-5. [Setting up the project](#setting-up-the-project)
-6. [Playing from the project](#playing-from-the-project)
-7. [The distributed server](#the-distributed-server)
-8. [How the server stays correct when things fail](#how-the-server-stays-correct-when-things-fail)
-9. [Measured performance](#measured-performance)
-10. [Working with the computer players](#working-with-the-computer-players)
-11. [Saved matches and replays](#saved-matches-and-replays)
-12. [Operations: health, backups, recovery, updates](#operations-health-backups-recovery-updates)
-13. [Building the downloadable game](#building-the-downloadable-game)
-14. [Reference](#reference)
-15. [What the project covers](#what-the-project-covers)
-16. [Common problems](#common-problems)
+3. [Changing style during a match: the LLM style coach](#changing-style-during-a-match-the-llm-style-coach)
+4. [Playing together and other features](#playing-together-and-other-features)
+5. [Quick start: the downloadable game](#quick-start-the-downloadable-game)
+6. [Setting up the project](#setting-up-the-project)
+7. [Playing from the project](#playing-from-the-project)
+8. [The distributed server](#the-distributed-server)
+9. [How the server stays correct when things fail](#how-the-server-stays-correct-when-things-fail)
+10. [Measured performance](#measured-performance)
+11. [Working with the computer players](#working-with-the-computer-players)
+12. [Saved matches and replays](#saved-matches-and-replays)
+13. [Operations: health, backups, recovery, updates](#operations-health-backups-recovery-updates)
+14. [Building the downloadable game](#building-the-downloadable-game)
+15. [Reference](#reference)
+16. [What the project covers](#what-the-project-covers)
+17. [Common problems](#common-problems)
 
 ---
 
@@ -82,7 +85,6 @@ right now. None of them can peek at future dice or future surprises.
 | In the game | Style |
 |---|---|
 | **Wanderer** (Easy) | Picks any allowed action at random. A gentle first opponent. |
-| **Sentinel** (Reflex) | Pure reflexes, no planning: defend a threatened hex, else strike when the odds are good, else expand, invest, move to richer ground or gather. The first rule that applies wins. |
 | **Warlord** (Normal) | Looks one step ahead and takes whatever looks best right now. Quick, but short-sighted. |
 | **Strategist** (Hard) | Imagines many possible futures before each move and picks the one that ends best. Slower, but strong. |
 | **Tactician** (Adaptive) | Watches how each rival plays during the match (who attacks, who expands, who hoards), commits to an intention (defend, retaliate, expand, enrich, exploit a dropout, grow) and keeps it for a few turns unless something important happens, such as being attacked. It does not remember anything between matches. |
@@ -90,12 +92,142 @@ right now. None of them can peek at future dice or future surprises.
 
 These names are used everywhere in the game: in the lobby, on the seats, in the move feed, in the
 captions and in the Agent Inspector. A second copy of the same opponent gets a number ("Warlord 2").
+**The Agents** in the main menu explains on one page each how every opponent plays.
+
+The agent chosen for a seat in the lobby is the style it **starts** with. With the style coach on (the
+default), the Warlord, Strategist, Tactician and Oracle can switch to one another's style during the match;
+see the next section.
+
+### How the agents judge a position: the 12 features
+
+The Warlord, Tactician and Oracle share one evaluator (`backend/hexquest/agents/features.py`). It scores a
+position for one seat as a weighted sum of 12 features, all seen from that seat:
+
+value = w1 x f1 + w2 x f2 + ... + w12 x f12
+
+| # | Feature | What it measures | Initial weight |
+|---|---|---|---|
+| 1 | `cell_share` | My hexes / hexes on the board | 2.0 |
+| 2 | `cell_lead` | My hexes minus the best rival's, / hexes on the board | 2.0 |
+| 3 | `resources` | My unspent coins / 60 | 0.5 |
+| 4 | `score_margin` | My final-score formula (20 per hex + 1 per coin) minus the best rival's, / 200: the actual goal | 10.0 |
+| 5 | `income_here` | What Gather would give on my hero's hex / 14 | 0.6 |
+| 6 | `owned_deposit` | Gold deposits on my hexes / 20 | 1.0 |
+| 7 | `garrison` | Soldiers on my hexes / half the board | 3.0 |
+| 8 | `exposed` | My hexes next to an enemy hex with at least as many soldiers / 8 | -2.0 |
+| 9 | `attack_options` | My hexes (2+ soldiers) that outnumber a neighbouring enemy hex / 8 | 1.5 |
+| 10 | `expandable` | Empty hexes next to my land that I could claim / 12 | 0.8 |
+| 11 | `upgrade_early` | My gather level x (1 - game progress): upgrading pays early, not late | 1.5 |
+| 12 | `late_resources` | Coins / 60 x game progress: coins count towards the final score | 0.0 |
+
+The divisions keep every feature in roughly the same range, so the weights can be compared. The initial
+weights were tuned by hand; the score margin weighs most because it is what decides the match, and
+`exposed` is the only penalty.
+- **Warlord** plays with these weights unchanged.
+- **Tactician** starts from them and raises the features that serve its current intention (for example
+  `garrison` and `exposed` when it defends, `expandable` when it expands).
+- **Oracle** started training from them and learned its own weights by self-play (TD(lambda)); in a match
+  they are frozen.
+- **Strategist** uses the evaluator only to shortlist moves, then judges them by simulating futures.
 
 **How strong they are** (measured in computer-vs-computer tournaments):
 - **Oracle:** beats the Warlord in about 71% of two-player games. Each of its three training runs scored
   about 31 points more per game than the untrained version (95% confidence interval ±2).
+- **Strategist:** wins most often when all five play together (43% of five-player games), but takes
+  about 325 ms per move against the others' under 1 ms.
 - **Tactician:** on par with or slightly better than the Warlord (52-57% over 300 games).
 - **All of them against each other:** see [Agents as strategies: the game-theory view](#agents-as-strategies-the-game-theory-view).
+
+---
+
+## Changing style during a match: the LLM style coach
+
+Each thinking opponent (Warlord, Strategist, Tactician, Oracle) can play in the style of any of the four.
+The lobby sets the style a seat **starts** with; during the match a **style coach** may switch it:
+
+1. Every 4 rounds, or sooner when it has lost 2 or more hexes, the agent asks its coach.
+2. The coach gets a short description of the position, with only public information: the round, its score
+   and rank, how far it leads or trails, hexes lost and gained since the last check, threatened borders,
+   free land, each rival's score and growth, and its current style.
+3. The coach answers with a style and a one-sentence reason. From that turn on, that style's algorithm
+   makes the moves. Each style keeps its own memory for the whole match (for example the Tactician's
+   beliefs about its rivals).
+
+The Wanderer is the random baseline and is never coached. The coach only chooses *which* algorithm
+decides: every move is still made by that algorithm, from the same view of the board and within the same
+time limit.
+
+**Lobby setting "Coach":**
+
+| Option | What happens |
+|---|---|
+| **LLM coach** (default) | A large language model (Groq) reads the description and chooses. If there is no key, no internet, or the answer is slow (over about 3 s) or unusable, the rule coach decides that time instead. |
+| **Rule coach** | Fixed rules choose: losing land or a threatened border -> Tactician; a close endgame, or far behind -> Strategist; a clear lead -> Oracle; early with plenty of free land -> Warlord; otherwise no change. |
+| **Fixed style** | No switching: every agent keeps its lobby style. |
+
+| | |
+|---|---|
+| ![The style coach setting in the lobby](images/02_lobby.png) | ![The Agents: the style coach page](images/10_style_coach.png) |
+| The lobby: each seat's starting style and the Coach setting | The Agents (main menu): how the style coach works |
+
+Every switch appears in the move feed as **STYLE** ("Strategist switches from Warlord to Tactician style
+(the LLM coach): ..."). The Agent Inspector shows `style.current`, `style.coach` (`llm`, `rules`, or why
+the LLM was not used) and `style.reason` for every decision.
+
+### Getting and adding the Groq API key
+
+The LLM coach uses Groq, a free online service for language models. HexQuest works without a key (the rule
+coach then decides); the key is only needed for the LLM coach and for rephrased rulebook answers.
+
+**Get a key (free, about two minutes):**
+1. Open https://console.groq.com and sign up or log in (an email address or a Google or GitHub account).
+2. In the menu on the left, open **API Keys** (or go straight to https://console.groq.com/keys).
+3. Click **Create API Key**, give it a name (for example `hexquest`) and click **Submit**.
+4. Copy the key right away: it starts with `gsk_` and Groq shows it **only once**. If you lose it, delete
+   it on the same page and create a new one.
+
+Keep the key private: anyone who has it can use your Groq account. Never paste it into the README, the
+code, a screenshot or a chat.
+
+**Add it to HexQuest:**
+1. Create a plain text file named exactly `.env` (nothing before the dot, no `.txt` at the end). In Git
+   Bash, from the `backend` folder:
+   ```bash
+   notepad .env
+   ```
+   Notepad asks whether to create the file: click **Yes**.
+2. Type this one line, with your key after the `=` (no spaces, no quotes):
+   ```
+   GROQ_API_KEY=gsk_...
+   ```
+   Optionally add a second line to choose the model: `GROQ_MODEL=openai/gpt-oss-120b`.
+3. Save and close Notepad.
+4. Put the file where HexQuest looks for it:
+
+| How you run HexQuest | Where the `.env` file goes |
+|---|---|
+| From the project (`uvicorn`, the cluster, tournaments) | `backend/.env` |
+| The downloadable game | Next to `HexQuest.exe` (copy it: `cp backend/.env Build/HexQuest/.env`) |
+| Docker Compose | `backend/.env`: Compose reads it and passes the key to the containers |
+
+5. Restart the server (or the game) so it reads the file, and check it (below). With Docker:
+   `docker compose up -d` again.
+
+Instead of a file you can set the environment variable `GROQ_API_KEY` (it takes priority). `.env` files
+are ignored by Git and by Docker builds, so the key is never committed or baked into an image.
+
+Optional settings, in the same file or the environment:
+- `GROQ_MODEL`: the model, `openai/gpt-oss-120b` by default. `openai/gpt-oss-20b` and `qwen/qwen3.8-27b`
+  also work. Groq retires models from time to time: if `/health` shows `HTTP 404`, pick one from the list
+  at https://console.groq.com/docs/models.
+- `HEXQUEST_LLM=off`: turns the LLM off; the agents use the rule coach.
+
+The same key also lets **Ask the Rulebook** rephrase its answers.
+
+**Check it:** restart the server and open http://127.0.0.1:8765/health. The `llm` part shows
+`"configured": true` and the model. The lobby also shows "LLM coach ready" under the quest settings, or a
+note that there is no key. After a failed call (for example a rate limit) the server rests the LLM for a
+minute and uses the rule coach meanwhile.
 
 ---
 
@@ -117,8 +249,9 @@ captions and in the Agent Inspector. A second copy of the same opponent gets a n
   an attack and suggests a move. Matches played with the advisor are marked as assisted.
 - **Agent Inspector** (book button during a match): for each computer player, its agent type and
   architecture, the moves it considered with their values, how long it thought, and the Oracle's training
-  curve. For the Tactician it shows its beliefs, desires and current intention. For the Sentinel it shows
-  which rule fired and which it overruled.
+  curve. For the Tactician it shows its beliefs, desires and current intention. With the style coach on it
+  shows the current style, which coach chose it and why.
+- **The Agents** (main menu): one page per opponent on how it plays, and a page on the style coach.
 - **Chronicles** (main menu): replays any saved match with play, pause, step, speed and a time slider.
   The **Hall of Fame** under the list counts wins per champion across every game server.
 - **Ask the Rulebook** (How to Play, last page): type a rules question ("what happens if my attack fails?").
@@ -143,6 +276,9 @@ built once with one command: follow [Setting up the project](#setting-up-the-pro
 1. Double-click `Build/HexQuest/HexQuest.exe`, or unzip `Build/HexQuest-Windows.zip` anywhere (for example
    on another PC) and double-click `HexQuest.exe` there.
 2. Click **Begin Quest**, choose the opponents, then **Start Quest**.
+3. Optional, for the LLM style coach: create a file named `.env` next to `HexQuest.exe` with your Groq
+   key in it (see [Getting and adding the Groq API key](#getting-and-adding-the-groq-api-key)). Without
+   it the rule coach switches the styles.
 
 The game starts its own server in the background and stops it when you quit. It saves matches in the
 project's `backend/data/` folder when the game folder is inside the project, otherwise in a `data` folder
@@ -206,7 +342,7 @@ Install the packages. Run this again after updating the project, because new pac
 pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-Check everything works. It should end with `99 passed, 2 skipped`:
+Check everything works. It should end with `121 passed, 2 skipped`:
 ```bash
 python -m pytest tests -q
 ```
@@ -231,8 +367,9 @@ browser: it should show `"ok": true`. Stop it with **Ctrl+C**.
    downloads its packages, which takes a few minutes.
 2. Open `Assets/Scenes/SampleScene` if it is not already open.
 3. Press **Play**, then click **Begin Quest**.
-4. The lobby's status chip should say "Server online". Choose the map, opponents, turn timer and advisor,
-   then click **Start Quest**.
+4. The lobby's status chip should say "Server online". Choose the map, opponents, turn timer, advisor
+   and style coach, then click **Start Quest**. For the LLM coach, put your Groq key in `backend/.env`
+   first (see [Getting and adding the Groq API key](#getting-and-adding-the-groq-api-key)).
 
 **No server?** Turn on **Offline practice** in Settings. The named opponents, friends, Find a Match, the
 Inspector and replays need the server.
@@ -330,6 +467,8 @@ PostgreSQL (a primary and a hot-standby copy):
 ```bash
 docker compose up -d --build --scale worker=3
 ```
+For the LLM style coach, put `GROQ_API_KEY=...` in `backend/.env` before this command (Compose reads it
+and passes it to every container). After changing the key, run the command again.
 
 Check it. Look for `"ok": true` and `"workers": 3`:
 ```bash
@@ -523,7 +662,6 @@ The names used in commands are the technical ones:
 | In the game | In commands |
 |---|---|
 | Wanderer | `random` |
-| Sentinel | `reactive` |
 | Warlord | `greedy` |
 | Strategist | `planner` |
 | Tactician | `adaptive` |
@@ -553,6 +691,9 @@ Options:
 - `--db data/tournament.db` saves every game so it can be replayed.
 - `--out <folder>` saves the results somewhere else; `--no-save` only prints the table; `--no-charts` skips
   the charts.
+- `--coach rules` (or `--coach llm`) lets the thinking agents change style during each game, as in the
+  game. The default, `off`, keeps every agent in one style so results are reproducible; `llm` needs the key
+  and makes results depend on the model's answers.
 - The Strategist is slow, so use fewer games with it (about 40 gives a rough picture).
 
 To change the Strategist's strength, put the settings in quotes:
@@ -620,16 +761,17 @@ python -m hexquest.tournament_charts --all
 python -m hexquest.tournament_charts "reports/tournaments/<run folder>"
 ```
 
-Example: 100 games of five agents (`--agents learner adaptive reactive greedy random --games 100`):
+Example: 100 games of five agents (`--agents learner planner adaptive greedy random --games 100 --workers 8`):
 
 | | |
 |---|---|
 | ![Win rate](images/tournament_win_rate.png) | ![Score margin](images/tournament_score_margin.png) |
 | Win rate with its 95% interval; dashed line: the fair share | Score margin over the best rival in each game |
 
-**Reading a result:** the Oracle wins 42% of five-player games (fair share 20%, interval 33-52%). The
-Tactician, the Sentinel and the Warlord overlap each other (17-22%), so this tournament cannot separate
-them; the Wanderer never wins.
+**Reading a result:** the Strategist wins 43% of five-player games (fair share 20%, interval 34-53%),
+then the Oracle 25% (18-34%). The Warlord (17%) and the Tactician (15%) overlap the Oracle's interval, so
+this tournament cannot separate those three; the Wanderer never wins. The Strategist pays for its lead in
+time: about 325 ms per move against 0.4 ms for the Oracle.
 
 ### Retrain the Oracle (about 6 minutes)
 
@@ -673,29 +815,31 @@ Treat a two-player match as a game where each player's choice is *which agent to
 plays every pair of agents on paired maps (each map from both seats) and works out the payoff matrix and
 its equilibria. It writes `backend/reports/game_theory.md`:
 ```bash
-python -m hexquest.gametheory --agents random reactive greedy adaptive learner "planner:rollouts=20" --games 60 --workers 8
+python -m hexquest.gametheory --agents random greedy adaptive learner "planner:rollouts=20" --games 60 --workers 8
 ```
 It is played on the 61-hex board: on the default 91-hex board two heroes rarely meet in a two-player
 game, and every capable agent ties.
 
 Results (60 games per pair, win rate of the row agent):
 
-| | Wanderer | Sentinel | Warlord | Tactician | Oracle | Strategist |
-|---|---|---|---|---|---|---|
-| **Wanderer** | 0.50 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
-| **Sentinel** | 1.00 | 0.50 | 0.53 | 0.49 | 0.25 | 0.25 |
-| **Warlord** | 1.00 | 0.47 | 0.50 | 0.48 | 0.23 | 0.28 |
-| **Tactician** | 1.00 | 0.51 | 0.52 | 0.50 | 0.27 | 0.32 |
-| **Oracle** | 1.00 | 0.75 | 0.77 | 0.73 | 0.50 | 0.57 |
-| **Strategist** | 1.00 | 0.75 | 0.72 | 0.68 | 0.43 | 0.50 |
+| | Wanderer | Warlord | Tactician | Oracle | Strategist |
+|---|---|---|---|---|---|
+| **Wanderer** | 0.50 | 0.00 | 0.00 | 0.00 | 0.00 |
+| **Warlord** | 1.00 | 0.50 | 0.48 | 0.23 | 0.28 |
+| **Tactician** | 1.00 | 0.52 | 0.50 | 0.27 | 0.32 |
+| **Oracle** | 1.00 | 0.77 | 0.73 | 0.50 | 0.57 |
+| **Strategist** | 1.00 | 0.72 | 0.68 | 0.43 | 0.50 |
 
 - The game is **constant-sum**: one player's win rate is the other's loss, so every outcome is
   Pareto optimal.
 - The Oracle is the **best response** to every agent, including the Strategist (57%).
 - Removing agents that are always beaten by another one (iterated elimination of strictly dominated
   strategies) leaves only the Oracle. The only **Nash equilibrium**, pure or mixed, is (Oracle, Oracle).
-- The reflex Sentinel is as good as the one-step Warlord and the adaptive Tactician. All three lose to the
-  agents that look further ahead (Strategist) or learned their judgement (Oracle).
+- The one-step Warlord and the adaptive Tactician are about even. Both lose to the agents that look
+  further ahead (Strategist) or learned their judgement (Oracle).
+- In two-player games the Oracle beats the Strategist; with five players the Strategist wins more often
+  (see the tournament above). Which agent is "best" depends on the table, which is one reason the style
+  coach switches styles during a match.
 
 ---
 
@@ -961,7 +1105,9 @@ played with, so they still replay, and Oracle versions trained on older rules ar
 | `HEXQUEST_WORKER_CAPACITY` | Most matches per game server | 50 |
 | `HEXQUEST_READ_DB` | Read-only copy (hot standby) for the history pages | not set: the main database |
 | `HEXQUEST_PLACEMENT` | How the matchmaker places new matches: `contract-net` or `p2c` | `contract-net` |
-| `HEXQUEST_LLM_API_KEY` (or `GROQ_API_KEY`) | Optional: lets Ask the Rulebook rewrite its answer with a language model (only the question and rulebook passages are sent) | not set: answers quote the rulebook |
+| `GROQ_API_KEY` | The Groq key for the LLM style coach and Ask the Rulebook; also read from a `.env` file (see [Getting and adding the Groq API key](#getting-and-adding-the-groq-api-key)) | not set: the rule coach decides, the rulebook quotes passages |
+| `GROQ_MODEL` | The style coach's model | `openai/gpt-oss-120b` |
+| `HEXQUEST_LLM` | `off` turns every LLM call off | on |
 | `HEXQUEST_LOG_LEVEL` | Log detail | INFO |
 
 ### Project layout
@@ -1013,11 +1159,11 @@ during a match:
 | Agent | Type | Architecture |
 |---|---|---|
 | Wanderer | Random baseline (no use of percepts) | None: a uniform choice among legal deeds |
-| Sentinel | Simple reflex agent | **Subsumption** (Brooks): six condition-action layers in priority order (defend, strike, expand, invest, forage, gather). The highest layer that fires suppresses the ones below it. |
 | Warlord | Utility-based agent | Deliberative: simulates each legal deed once and maximises a utility function of the resulting position |
 | Strategist | Goal-based agent with a world model | Deliberative planning: Monte Carlo simulation of several rounds, with a model of the opponents' play |
 | Tactician | Model-based, utility-based agent | **BDI** (see below) |
 | Oracle | Learning agent | Utility-based, with a utility function learned by self-play |
+| Any of the four, coached | Hybrid: a deliberative meta-level over the four agents | A **style coach** (an LLM, or rules) reasons about the situation every few rounds and chooses which agent acts; that agent then decides each move |
 
 **The Oracle as a learning agent:**
 
@@ -1040,6 +1186,14 @@ during a match:
 - **Means-ends reasoning:** the intention selects the plan, by emphasising the parts of its evaluation
   that serve it (for example soldiers and exposed borders for "defend"). A one-step lookahead then picks
   the concrete deed.
+
+**LLM reasoning (the style coach).** A layered design: the language model never picks a move; it reasons
+about the *situation* in words and chooses the decision procedure (the style), and the chosen agent does
+the search. This keeps every move legal, fast and inside the time limit, while the high-level choice can
+use common-sense reasoning about the whole match (who is winning, who is attacking, how much time is
+left). The prompt carries public information only, so the coached agent still sees no more than a human.
+The coach fails safe: no key, no network, a timeout or an unknown answer falls back to the deterministic
+rule coach, and the reason is shown in the Inspector.
 
 **Communication between agents:**
 - **Speech acts.** Every message between the server, the computer players and the human clients carries
@@ -1111,8 +1265,8 @@ or refuses, the quoted answer is used (fail closed).
 | Deployment as separate containers | Docker Compose: Redis, PostgreSQL primary and standby, gateway, matchmaker, a scalable number of workers |
 | Performance evaluation | The capacity and stress experiments above: response time, throughput, match capacity, recovery time |
 
-Testing: 118 automated tests. They cover the rules, every agent (including the subsumption layers and
-the BDI commitment), saving and replay, the server protocol and its performatives, exactly-once moves
+Testing: 121 automated tests. They cover the rules, every agent (including the BDI commitment and the
+style coach with a stand-in for the Groq API), saving and replay, the server protocol and its performatives, exactly-once moves
 after a restart, the CRDT's merge laws, replica read routing, the rulebook answers, the game-theory
 solution concepts, parameter-server training, seat control, reconnects, matchmaking by Contract Net and a
 real crash of a game server in the middle of a match. A further 2 tests need PostgreSQL. On every push,
@@ -1133,4 +1287,6 @@ that kills a worker container under load.
 | `tools/build_app.py`: Unity build failed | Close the Unity editor and run it again. The full log is `Build/unity-build.log`. |
 | Windows warns about `HexQuest.exe` | The files are not digitally signed: choose **More info > Run anyway**. |
 | A Docker command fails on a `/data/...` path in Git Bash | Put `MSYS_NO_PATHCONV=1` in front of the command. |
+| The lobby says "No GROQ_API_KEY on the server" | Put the key in `backend/.env` (from the project) or in `.env` next to `HexQuest.exe`, then restart the server or the game. `/health` shows `"llm": {"configured": true}` when it is found. |
+| `/health` shows `"llm"` with a `last_error` such as `HTTP 401` or `HTTP 429` | 401: the key is wrong. 404: the model was retired; set another `GROQ_MODEL`. 429: the free-tier rate limit; try `GROQ_MODEL=openai/gpt-oss-20b`. The rule coach covers meanwhile. |
 | The game stutters during a tournament | Tournaments use a lot of CPU; wait for it to finish. |

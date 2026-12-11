@@ -81,6 +81,9 @@ namespace HexQuest
 
         // ------------------------------------------------------------------ lobby memory
 
+        static readonly string[] KnownSpecs = { "random", "greedy", "planner", "adaptive", "learner", "human" };
+        public static readonly string[] CoachValues = { "llm", "rules", "off" };
+
         public static MatchConfig LoadMatchConfig()
         {
             var cfg = new MatchConfig();
@@ -90,10 +93,14 @@ namespace HexQuest
             cfg.map_seed = GetI("lobby_seed", 12345);
             var csv = GetS("lobby_agents", "planner,greedy,random,greedy,random");
             cfg.agents = new List<string>(csv.Split(','));
+            for (int i = 0; i < cfg.agents.Count; i++)          // a spec this version no longer has -> Warlord
+                if (Array.IndexOf(KnownSpecs, cfg.agents[i].Split(':')[0]) < 0) cfg.agents[i] = "greedy";
             while (cfg.agents.Count < 5) cfg.agents.Add("greedy");
             cfg.human_turn_seconds = GetF("lobby_timer", 60f);
             cfg.disconnect_policy = GetS("lobby_policy", "autopilot");
             cfg.assistance = GetI("lobby_assist", 0) == 1;
+            cfg.style_coach = GetS("lobby_coach", "llm");
+            if (Array.IndexOf(CoachValues, cfg.style_coach) < 0) cfg.style_coach = "llm";
             return cfg;
         }
 
@@ -107,6 +114,7 @@ namespace HexQuest
             Set("lobby_timer", cfg.human_turn_seconds);
             Set("lobby_policy", cfg.disconnect_policy);
             Set("lobby_assist", cfg.assistance ? 1 : 0);
+            Set("lobby_coach", cfg.style_coach);
             Save();
         }
 

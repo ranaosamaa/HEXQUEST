@@ -239,12 +239,15 @@ namespace HexQuest
         public int map_seed = 12345;
 
         // Controller for seat 2, 3, ... (seat 1 is you). "human" = an open seat another player can join.
-        // Agent examples: "planner", "greedy", "random", "reactive", "adaptive", "learner", "planner:rollouts=50,horizon=4"
+        // Agent examples: "planner", "greedy", "random", "adaptive", "learner", "planner:rollouts=50,horizon=4"
         public List<string> agents = new List<string> { "planner", "greedy", "random", "greedy", "random" };
 
         public float human_turn_seconds = 60f;       // 0 = no time limit
         public string disconnect_policy = "autopilot";   // or "pass"
         public bool assistance = false;              // advisor + attack odds (assisted games are flagged)
+        // How computer players change style during the match: "llm" (the Groq LLM coach; the server falls back
+        // to its rules without a key), "rules" or "off". The seat's agent is the style it starts with.
+        public string style_coach = "llm";
 
         // Joining instead of creating (main menu "Join a quest" / reconnect after a restart)
         public string join_match_id = "";

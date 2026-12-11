@@ -326,7 +326,6 @@ namespace HexQuest
             switch ((spec ?? "").Split(':')[0])
             {
                 case "random": return "Wanderer";
-                case "reactive": return "Sentinel";
                 case "planner": return "Strategist";
                 case "adaptive": return "Tactician";
                 case "learner": return "Oracle";

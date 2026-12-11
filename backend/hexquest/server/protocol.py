@@ -238,6 +238,15 @@ def event_message(s: GameState, ev: dict, event_id: int, names: List[str]) -> di
             "delta": ev.get("delta", 0), "seat": ev.get("seat", -1), "summary": summary}
 
 
+def style_message(seat: int, name: str, change: dict, event_id: int, rnd: int) -> dict:
+    """A coached agent changed its playing style (see agents/styled.py). Sent as an EVENT so every client's
+    feed shows it; it is not a rules event, so it is not stored in the event log (the decision trace has it)."""
+    how = "the LLM coach" if change.get("source") == "llm" else "its rule coach"
+    return {"type": "EVENT", "event_id": event_id, "kind": "style_change", "round": rnd, "cells": [],
+            "duration": 0, "delta": 0, "seat": seat,
+            "summary": f"{name} switches from {change['from']} to {change['to']} style ({how}): {change['reason']}"}
+
+
 def _label(s: GameState, a) -> str:
     atype, src, dst = int(a[0]), int(a[1]), int(a[2])
     name = ACTION_NAMES[atype]

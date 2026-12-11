@@ -59,6 +59,7 @@ namespace HexQuest
             public float human_turn_seconds;
             public string disconnect_policy;
             public bool assistance;
+            public string style_coach;
             public string client_id, display_name;
         }
 
@@ -152,7 +153,7 @@ namespace HexQuest
                     player_count = cfg.player_count, board_radius = cfg.board_radius,
                     rounds = cfg.rounds, map_seed = cfg.map_seed, agents = cfg.agents, seats = seatSpecs,
                     human_turn_seconds = cfg.human_turn_seconds, disconnect_policy = cfg.disconnect_policy,
-                    assistance = cfg.assistance, client_id = clientId, display_name = name,
+                    assistance = cfg.assistance, style_coach = cfg.style_coach, client_id = clientId, display_name = name,
                 });
             }
             Status(ConnectionStatus.Connecting, "Connecting to " + Url);

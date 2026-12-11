@@ -23,7 +23,7 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from .agents import make_agent
+from .agents import seat_agent
 from .rules import RulesConfig
 from .runner import play_match
 from .stats import mean_ci, percentile, wilson
@@ -44,23 +44,25 @@ def _store_for(path):
 
 
 def _play_one(task):
-    specs, game, seed0, cfg_dict, time_budget, db, tag = task
+    specs, game, seed0, cfg_dict, time_budget, db, tag, coach = task
     n = len(specs)
     lineup = [(game + i) % n for i in range(n)]            # rotate seats
     seed = seed0 + game
-    agents = [make_agent(specs[k], seed=seed) for k in lineup]
+    agents = [seat_agent(specs[k], seed, coach) for k in lineup]
     store = _store_for(db) if db else None
     rec = play_match(agents, seed, RulesConfig(**cfg_dict), time_budget=time_budget, store=store,
                      match_id=f"t{tag}-g{game}" if store else None, source="tournament")
     return lineup, rec
 
 
-def run_tournament(specs, games, seed0=0, cfg=None, workers=1, time_budget=5.0, db=None, rows=None):
-    """db: optional SQLite path; every game is then saved and can be replayed (python -m hexquest.replay).
+def run_tournament(specs, games, seed0=0, cfg=None, workers=1, time_budget=5.0, db=None, rows=None,
+                   coach="off"):
+    """coach: "off" (default), "rules" or "llm": coached agents change style during each game (agents/styled.py).
+    db: optional SQLite path; every game is then saved and can be replayed (python -m hexquest.replay).
     rows: optional list that receives one dict per game (seed, lineup, scores, cells, winners, latency...)."""
     cfg = cfg or RulesConfig()
     tag = f"{int(time.time()) % 10**8}"
-    tasks = [(specs, g, seed0, dataclasses.asdict(cfg), time_budget, db, tag) for g in range(games)]
+    tasks = [(specs, g, seed0, dataclasses.asdict(cfg), time_budget, db, tag, coach) for g in range(games)]
     if workers > 1:
         with ProcessPoolExecutor(workers) as ex:
             outcomes = list(ex.map(_play_one, tasks, chunksize=1))
@@ -299,17 +301,20 @@ def main():
     ap.add_argument("--out", help="results folder (default: backend/reports/tournaments/<date>-<time>_<agents>)")
     ap.add_argument("--no-save", action="store_true", help="only print the table")
     ap.add_argument("--no-charts", action="store_true", help="save the results but do not draw the charts")
+    ap.add_argument("--coach", choices=["off", "rules", "llm"], default="off",
+                    help="let the thinking agents change style during each game (llm needs GROQ_API_KEY)")
     a = ap.parse_args()
 
     cfg = RulesConfig(board_radius=a.radius, p_dropout=0.02 if a.events else 0.0)
     rows = []
     t0 = time.perf_counter()
-    stat = run_tournament(a.agents, a.games, a.seed, cfg, a.workers, db=a.db, rows=rows)
+    stat = run_tournament(a.agents, a.games, a.seed, cfg, a.workers, db=a.db, rows=rows, coach=a.coach)
     seconds = time.perf_counter() - t0
     summary = report(stat, a.agents, a.games)
     if not a.no_save:
         out = save_results(a.out or default_out_dir(a.agents), summary, rows, a.agents, a.games, cfg,
-                           {"seed": a.seed, "workers": a.workers, "seconds": round(seconds, 2), "db": a.db or ""})
+                           {"seed": a.seed, "workers": a.workers, "seconds": round(seconds, 2), "db": a.db or "",
+                            "coach": a.coach})
         print(f"\nresults saved in {out}")
         if not a.no_charts:
             try:

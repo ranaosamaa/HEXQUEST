@@ -5,10 +5,9 @@ from .greedy import GreedyAgent
 from .planner import PlannerAgent
 from .learner import LearnerAgent
 from .adaptive import AdaptiveAgent
-from .reactive import ReactiveAgent
 
 REGISTRY = {"random": RandomAgent, "greedy": GreedyAgent, "planner": PlannerAgent,
-            "adaptive": AdaptiveAgent, "learner": LearnerAgent, "reactive": ReactiveAgent}
+            "adaptive": AdaptiveAgent, "learner": LearnerAgent}
 
 # Shown to clients (lobby / inspector): spec -> short description
 CATALOGUE = {
@@ -17,14 +16,13 @@ CATALOGUE = {
     "planner": "Flat Monte Carlo lookahead with a shortlist and playout opponent model.",
     "adaptive": "BDI agent: opponent beliefs, desires, a committed intention that re-weights its evaluator.",
     "learner": "One-step lookahead with weights learned offline by self-play (frozen at match time).",
-    "reactive": "Subsumption architecture: prioritised condition-action layers, no model and no lookahead.",
 }
 
 
 # The names players see (lobby, seats, feed, captions, inspector). Specs stay the technical names used in
 # commands, logs and the database.
 DISPLAY_NAMES = {"random": "Wanderer", "greedy": "Warlord", "planner": "Strategist", "adaptive": "Tactician",
-                 "learner": "Oracle", "reactive": "Sentinel"}
+                 "learner": "Oracle"}
 
 
 # Where each agent sits in the textbook agent taxonomy (Russell & Norvig; Wooldridge's architectures).
@@ -32,8 +30,6 @@ DISPLAY_NAMES = {"random": "Wanderer", "greedy": "Warlord", "planner": "Strategi
 AGENT_TYPES = {
     "random": {"type": "Simple reflex (random) agent", "architecture": "none - uniform choice",
                "note": "Acts on no percept at all: the baseline every other agent must beat."},
-    "reactive": {"type": "Simple reflex agent", "architecture": "Subsumption (Brooks)",
-                 "note": "Condition-action layers; the highest layer that fires suppresses the rest."},
     "greedy": {"type": "Utility-based agent", "architecture": "Deliberative, one-step lookahead",
                "note": "Simulates each legal action once and maximises a utility function of the result."},
     "planner": {"type": "Goal-based agent with a world model", "architecture": "Deliberative planning (Monte Carlo)",
@@ -65,6 +61,15 @@ def display_name(spec: str) -> str:
 
 def agent_type(spec: str) -> dict:
     return AGENT_TYPES.get(base_spec(spec), {"type": "Agent", "architecture": "", "note": ""})
+
+
+def seat_agent(spec: str, seed: int = 0, coach: str = "off", client=None) -> Agent:
+    """The agent for a lobby seat. With a coach ("llm" or "rules") a thinking agent becomes a StyledAgent that
+    starts in that style and changes style during the match (see styled.py); the Wanderer is never coached."""
+    from .styled import StyledAgent, is_coachable
+    if coach in ("llm", "rules") and is_coachable(spec):
+        return StyledAgent(seed=seed, start=spec, coach=coach, client=client)
+    return make_agent(spec, seed)
 
 
 def make_agent(spec: str, seed: int = 0) -> Agent:

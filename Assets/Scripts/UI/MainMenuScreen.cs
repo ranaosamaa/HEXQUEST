@@ -6,7 +6,7 @@ namespace HexQuest
 {
     public class MainMenuScreen : UiScreen
     {
-        public Action PlayClicked, FindClicked, JoinClicked, ReplaysClicked, HowToClicked, SettingsClicked, QuitClicked;
+        public Action PlayClicked, FindClicked, JoinClicked, ReplaysClicked, HowToClicked, AgentsClicked, SettingsClicked, QuitClicked;
         RectTransform logo;
         float t;
 
@@ -17,23 +17,24 @@ namespace HexQuest
             li.preserveAspect = true;
 
             var play = UIKit.Button(root, "Play", "Begin Quest", () => { if (PlayClicked != null) PlayClicked(); }, true, 46, "play");
-            ((RectTransform)play.transform).Place(UIKit.TC, UIKit.TC, new Vector2(0f, -470f), new Vector2(560f, 112f));
+            ((RectTransform)play.transform).Place(UIKit.TC, UIKit.TC, new Vector2(0f, -452f), new Vector2(560f, 100f));
 
-            string[] labels = { "Find a Match", "Join a Quest", "Chronicles", "How to Play", "Settings", "Quit" };
-            string[] icons = { "play", "seats", "stats", "book", "gear", "door" };
+            string[] labels = { "Find a Match", "Join a Quest", "Chronicles", "How to Play", "The Agents", "Settings", "Quit" };
+            string[] icons = { "play", "seats", "stats", "book", "crown", "gear", "door" };
             Action[] acts =
             {
                 () => { if (FindClicked != null) FindClicked(); },
                 () => { if (JoinClicked != null) JoinClicked(); },
                 () => { if (ReplaysClicked != null) ReplaysClicked(); },
                 () => { if (HowToClicked != null) HowToClicked(); },
+                () => { if (AgentsClicked != null) AgentsClicked(); },
                 () => { if (SettingsClicked != null) SettingsClicked(); },
                 () => { if (QuitClicked != null) QuitClicked(); },
             };
             for (int i = 0; i < labels.Length; i++)
             {
                 var b = UIKit.Button(root, labels[i], labels[i], acts[i], false, 32, icons[i]);
-                ((RectTransform)b.transform).Place(UIKit.TC, UIKit.TC, new Vector2(0f, -560f - i * 74f), new Vector2(460f, 66f));
+                ((RectTransform)b.transform).Place(UIKit.TC, UIKit.TC, new Vector2(0f, -572f - i * 64f), new Vector2(460f, 58f));
             }
 
             var ver = UIKit.AddText(root, "HexQuest  -  rules v1.1", 24, new Color(1f, 1f, 1f, 0.55f), TextAnchor.LowerLeft).Shadow();

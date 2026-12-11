@@ -23,7 +23,7 @@ import matplotlib.pyplot as plt             # noqa: E402
 from .agents import display_name            # noqa: E402
 from .tournament import FORMAT, REPORTS     # noqa: E402
 
-COLOURS = {"random": "#17BEBB", "reactive": "#9B5DE5", "greedy": "#2F6BFF", "planner": "#E63946",
+COLOURS = {"random": "#17BEBB", "greedy": "#2F6BFF", "planner": "#E63946",
            "adaptive": "#F4B400", "learner": "#2BA84A"}
 EXTRA = ["#8D6E63", "#546E7A", "#D81B60", "#00897B", "#5E35B1", "#FB8C00"]
 INK, GRID, FAIR = "#1E2A4A", "#D9D4C7", "#A86A12"

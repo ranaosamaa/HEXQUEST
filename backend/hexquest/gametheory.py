@@ -2,7 +2,7 @@
 Game-theoretic analysis of the agents (the "meta-game").
 
 Picture a two-player HexQuest match as a game in which each player's STRATEGY is the choice of agent
-(Wanderer, Sentinel, Warlord, ...). Playing every pair of agents many times gives the payoff matrix of that
+(Wanderer, Warlord, Tactician, ...). Playing every pair of agents many times gives the payoff matrix of that
 meta-game, and the usual solution concepts then say which agents are worth choosing:
 
     payoff        A[i][j] = expected payoff of agent i against agent j. Two payoffs are measured:
@@ -26,7 +26,7 @@ rarely meet within 40 rounds; every competent agent then claims and gathers the 
 matrix is all ties. The meta-game is therefore played on the 61-hex board (radius 4, the size used by the
 tests), where land runs out and the agents' choices decide the result. --radius changes it.
 
-Run:  python -m hexquest.gametheory --agents random reactive greedy adaptive learner --games 40
+Run:  python -m hexquest.gametheory --agents random greedy adaptive learner --games 40
       (add "planner:rollouts=20" for the Strategist; it is much slower)
 Writes reports/game_theory.md and reports/game_theory.json.
 """
@@ -195,7 +195,7 @@ def markdown(M: dict, R: dict, seconds: float) -> str:
 
 def main():
     ap = argparse.ArgumentParser(description="Payoff matrix and equilibria of the agent meta-game.")
-    ap.add_argument("--agents", nargs="+", default=["random", "reactive", "greedy", "adaptive", "learner"])
+    ap.add_argument("--agents", nargs="+", default=["random", "greedy", "adaptive", "learner"])
     ap.add_argument("--games", type=int, default=40, help="games per pair (even: each map from both seats)")
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--radius", type=int, default=4, help="board radius (default 4: 61 hexes, see above)")

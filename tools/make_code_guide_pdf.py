@@ -341,7 +341,7 @@ def d_agents():
     d = Drawing(DW, 170)
     box(d, 180, 126, 120, 34, "Agent  (base.py)", "reset(), choose(), label")
     box(d, 4, 66, 88, 36, "RandomAgent", "Wanderer")
-    box(d, 100, 66, 100, 36, "ReactiveAgent", "Sentinel: subsumption")
+    box(d, 100, 66, 100, 36, "StyledAgent", "coach picks a style")
     box(d, 208, 66, 100, 36, "GreedyAgent", "Warlord: lookahead", fill=KEY_BG)
     box(d, 316, 66, 70, 36, "features.py", "12 features,\nevaluate()", title_size=7.8)
     box(d, 394, 66, 86, 36, "PlannerAgent", "Strategist: rollouts", title_size=7.8)
@@ -358,8 +358,8 @@ def d_agents():
     d.add(String(DW - 4, 150, "solid: inherits   dashed: uses", fontName="Philo", fontSize=7, fillColor=AMBER,
                  textAnchor="end"))
     return figure(d, "Figure 4 - The agent family. Warlord, Tactician and Oracle share one move chooser and differ "
-                     "in their weights; the Sentinel uses no lookahead at all; the Strategist plans with simulated "
-                     "futures.")
+                     "in their weights; the Strategist plans with simulated futures; a StyledAgent plays a seat "
+                     "with any of the four and lets a coach (LLM or rules) switch between them.")
 
 
 def d_learning():
@@ -466,7 +466,7 @@ DESC = {
     "backend/hexquest/learn/": "training, evaluation and the promotion pipeline for the Oracle",
     "backend/hexquest/server/": "the game server: wire protocol, matches, HTTP + WebSocket app",
     "backend/hexquest/dist/": "the distributed deployment: coordination, worker, gateway, matchmaker",
-    "backend/tests/": "pytest suite (118 tests + 2 PostgreSQL tests)",
+    "backend/tests/": "pytest suite (121 tests + 2 PostgreSQL tests)",
     "backend/deploy/": "PostgreSQL primary and hot-standby setup scripts",
     "backend/models/": "the deployed Oracle, its registry and every training run",
     "backend/reports/": "tournament, training and performance reports",
@@ -497,7 +497,8 @@ FILE_DESC = {
     "greedy.py": "Warlord",
     "planner.py": "Strategist",
     "adaptive.py": "Tactician (BDI)",
-    "reactive.py": "Sentinel (subsumption)",
+    "styled.py": "coached playing styles (StyledAgent)",
+    "llm.py": "Groq client, API key from .env",
     "crdt.py": "grow-only counters, the Hall of Fame",
     "rulebook.py": "Ask the Rulebook (BM25 retrieval)",
     "gametheory.py": "payoff matrix, equilibria",
@@ -697,27 +698,38 @@ def content():
             "(Warlord, Strategist, ...) and to their agent type, which the Inspector shows."),
           T(["| Agent | Type | Architecture |", "|---|---|---|",
              "| Wanderer | random baseline | none |",
-             "| Sentinel | simple reflex | subsumption: six prioritised layers |",
              "| Warlord | utility-based | one-step lookahead |",
              "| Strategist | goal-based, with a world model | Monte Carlo planning |",
              "| Tactician | model-based, utility-based | BDI |",
-             "| Oracle | learning agent | lookahead with learned utility |"]),
+             "| Oracle | learning agent | lookahead with learned utility |",
+             "| Any of the four, coached | hybrid (meta-level) | a coach (LLM or rules) chooses which agent acts |"]),
           P("**The shared evaluator** (`features.py`) scores a position for one seat as a weighted sum of 12 "
             "features: cell share and lead, resources, projected score margin (the actual goal), income where "
             "the hero stands, owned deposits, garrison, exposed cells, attack options, expandable cells, an "
             "early-game upgrade term and a late-game resource term. Warlord uses hand-tuned weights, the "
-            "Tactician re-weights them during a match, and the Oracle learns them.")]
+            "Tactician re-weights them during a match, and the Oracle learns them."),
+          T(["| # | Feature (`FEATURE_NAMES`) | Measures, for this seat | Weight |", "|---|---|---|---|",
+             "| 1 | `cell_share` | my hexes / board size | 2.0 |",
+             "| 2 | `cell_lead` | my hexes - best rival's, / board size | 2.0 |",
+             "| 3 | `resources` | coins / `resource_unit` (60) | 0.5 |",
+             "| 4 | `score_margin` | my score formula - best rival's, / `score_unit` (200) | 10.0 |",
+             "| 5 | `income_here` | Gather yield on my hero's hex / `income_unit` (14) | 0.6 |",
+             "| 6 | `owned_deposit` | deposits on my hexes / (5 x `start_deposit`) | 1.0 |",
+             "| 7 | `garrison` | soldiers on my hexes / (board size / 2) | 3.0 |",
+             "| 8 | `exposed` | my hexes next to an enemy hex with >= soldiers / 8 | -2.0 |",
+             "| 9 | `attack_options` | my hexes that out-garrison an enemy neighbour / 8 | 1.5 |",
+             "| 10 | `expandable` | claimable neutral hexes / 12 | 0.8 |",
+             "| 11 | `upgrade_early` | gather level x (1 - progress) | 1.5 |",
+             "| 12 | `late_resources` | coins / 60 x progress | 0.0 |"]),
+          P("The weights are `DEFAULT_WEIGHTS`. `features()` computes all 12 in one pass over the board and `evaluate()` is their dot product with "
+            "the weights. The divisions keep the features on similar scales. `DEFAULT_WEIGHTS` are hand-tuned: "
+            "`score_margin` dominates because it decides the match, and `exposed` is the only penalty. The "
+            "Oracle's training starts from them; its learned weights are stored in `models/learner_best.json`.")]
     s += SNIP("Valuing a move when dice are unknown",
               py("agents/common.py", "expected_value"),
               "Agents never see the real dice stream, so an attack is valued by sampling several possible rolls "
               "with the agent's own random generator and averaging the resulting positions. Every other action is "
               "deterministic and evaluated once. `advance=False` keeps the evaluation inside the same round.")
-    s += SNIP("Sentinel: subsumption, no lookahead",
-              py("agents/reactive.py", "ReactiveAgent.choose"),
-              "Each layer (`_defend`, `_strike`, `_expand`, `_invest`, `_forage`, `_gather`) is a condition-action "
-              "rule that reads only the current board. Every layer that fires proposes a deed; the first in "
-              "priority order wins and suppresses the rest. The trace names the winning layer and the suppressed "
-              "ones, so the Inspector shows the reflex at work.")
     s += SNIP("Warlord: one-step lookahead (also the core of Tactician and Oracle)",
               py("agents/greedy.py", "GreedyAgent.choose"),
               "The whole Warlord is this loop. `action_bias` is a hook that returns zero here; the Tactician "
@@ -744,6 +756,45 @@ def content():
               "At match time exploration is off (`epsilon = 0`) and the weights are frozen, so results are "
               "repeatable. A crash or an overrun deadline never costs the Oracle its turn: it falls back to the "
               "Warlord's choice for that move and records why.")
+    s += SNIP("Changing style during a match: the coached agent",
+              py("agents/styled.py", "StyledAgent.choose"),
+              "`seat_agent()` wraps a lobby seat in a StyledAgent when the lobby's style coach is on (the Wanderer "
+              "is never wrapped). Every 4 rounds, or sooner after losing 2 hexes, `_consult` builds a plain "
+              "description of the public position (`situation()`, `describe()`) and asks the coach for one of "
+              "the four styles. The chosen style's own agent (created once and kept, with its memory) then makes "
+              "the move under the remaining deadline. The trace gains a `style` section for the Inspector, and "
+              "`pop_style_change()` lets the server announce a switch as a `style_change` EVENT.")
+    s += SNIP("The LLM coach and its fallback",
+              py("agents/styled.py", "LLMCoach.decide"),
+              "The system prompt describes the game and the four styles and asks for JSON only "
+              "(`{\"style\": ..., \"reason\": ...}`). `llm.GroqClient.chat_json` posts one OpenAI-style chat "
+              "request to Groq in JSON mode with only the standard library, within about 3 seconds. A missing "
+              "key, a network error, an HTTP error or an unknown style raises `LLMError`, and the deterministic "
+              "`RuleCoach` decides instead; the trace records why. After a service error the client rests for a "
+              "minute so turns do not keep waiting on a service that is down.")
+    s += SNIP("Where the key comes from",
+              py("llm.py", "setting"),
+              "The environment wins; otherwise a `.env` file in the working folder, in `backend/`, or next to the "
+              "bundled server and the game (`HexQuest.exe`). Docker Compose passes `GROQ_API_KEY` from "
+              "`backend/.env` to the containers; `.dockerignore` and `.gitignore` keep the file out of images and "
+              "Git. `/health` reports whether a key was found.")
+    s += [CondPageBreak(70 * mm), Paragraph("Getting and adding the Groq API key", S["h3"]),
+          P("Without a key everything works and the rule coach decides. To use the LLM coach:")]
+    s += [Paragraph(inline(t), S["bullet"], bulletText=f"{k}.") for k, t in enumerate([
+        "Sign up or log in at https://console.groq.com (free), open **API Keys** "
+        "(https://console.groq.com/keys) and click **Create API Key**.",
+        "Copy the key at once: it starts with `gsk_` and is shown only once. Keep it private.",
+        "In Git Bash, in `backend/`, run `notepad .env` and let Notepad create the file. The name is exactly "
+        "`.env`, with no `.txt`.",
+        "Write one line, `GROQ_API_KEY=gsk_...` (no spaces, no quotes), optionally `GROQ_MODEL=...` on a "
+        "second line, and save.",
+        "For the downloadable game, copy the file next to `HexQuest.exe` (`cp backend/.env Build/HexQuest/.env`). "
+        "Docker Compose reads `backend/.env` itself.",
+        "Restart the server, the game or `docker compose up -d`, and open http://127.0.0.1:8765/health: "
+        "`llm.configured` must be `true`. A `last_error` of `HTTP 401` means a wrong key, `HTTP 404` a retired "
+        "model (change `GROQ_MODEL`), `HTTP 429` the free-tier rate limit.",
+    ], 1)]
+    s += [Spacer(1, 6)]
     s += SNIP("Refusing a damaged model",
               py("agents/model_io.py", "load_model"),
               "A model file stores its feature names, weights and a `model_id` derived from the weights. Any "
@@ -982,7 +1033,7 @@ def content():
           T(["| Folder | Contents |", "|---|---|",
              "| `Game/` | `AppFlow` (app shell, screenshot tour), `GameController`, `UserSettings` (PlayerPrefs), `LocalServerLauncher` |",
              "| `Net/` | `IGameConnection`; `WebSocketGameConnection` (real server), `MockGameServer` (offline practice), `ReplayConnection` (Chronicles) |",
-             "| `UI/` | `UiScreen` base, `UIKit` and controls, every screen, `HudController`, `DiceTray`, `InspectorScreen`, `TitleBackground` |",
+             "| `UI/` | `UiScreen` base, `UIKit` and controls, every screen (including `AgentsScreen`, how each agent plays), `HudController`, `DiceTray`, `InspectorScreen`, `TitleBackground` |",
              "| `View/` | `HexGridView`, `CellView`, `LeaderView`, `WaterView`, `FxManager`, `CameraController`, `Palette`, `ProceduralArt` |",
              "| `Data/`, `Core/` | `Models.cs` (every message), `HexCoord` (axial coordinates) |"])]
     s += SNIP("Versioned updates on the client",
@@ -1036,8 +1087,10 @@ def content():
             "Tactician), `test_server.py` (protocol fields, full matches, seats, reconnect, restart recovery, "
             "persistence failure), `test_distributed.py` (matchmaking, leases, leader election, an in-process "
             "cluster surviving a worker crash, group commit, Contract Net placement), `test_course_features.py` "
-            "(agent types, the Sentinel and BDI, performatives, exactly-once moves after a restart, CRDT laws, "
-            "replica reads, the rulebook, game theory, the parameter server) and `test_postgres.py`."),
+            "(agent types, BDI, performatives, exactly-once moves after a restart, CRDT laws, "
+            "replica reads, the rulebook, game theory, the parameter server), `test_styles.py` (the coached agent, "
+            "both coaches, the Groq client against a local stand-in, the key lookup, style changes over the "
+            "WebSocket) and `test_postgres.py`."),
           P("**CI** (`.github/workflows/ci.yml`) runs the tests against a real PostgreSQL service, a tournament "
             "with full replay verification, a small local-cluster benchmark with a worker kill, the Docker image, "
             "the full Docker Compose deployment, and a load test that kills a worker container and fails on any "

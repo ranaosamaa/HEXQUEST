@@ -16,14 +16,13 @@ namespace HexQuest
         public Action<Action<bool, string>> CheckServer;     // set by AppFlow
 
         // Agent catalogue: server spec -> fantasy name + blurb
-        static readonly string[] Specs = { "random", "reactive", "greedy", "planner", "adaptive", "learner", "human" };
-        static readonly string[] Names = { "Wanderer", "Sentinel", "Warlord", "Strategist", "Tactician", "Oracle", "Friend" };
-        static readonly string[] Stars = { "Easy", "Reflex", "Normal", "Hard", "Adaptive", "Learned", "Human" };
-        static readonly int WarlordIndex = 2, StrategistIndex = 3;
+        static readonly string[] Specs = { "random", "greedy", "planner", "adaptive", "learner", "human" };
+        static readonly string[] Names = { "Wanderer", "Warlord", "Strategist", "Tactician", "Oracle", "Friend" };
+        static readonly string[] Stars = { "Easy", "Normal", "Hard", "Adaptive", "Learned", "Human" };
+        static readonly int WarlordIndex = 1, StrategistIndex = 2;
         static readonly string[] Blurbs =
         {
             "Wanderer - walks and grabs at random. A gentle first opponent.",
-            "Sentinel - pure reflexes: defends, strikes, expands and gathers by fixed priorities. Fast, never plans ahead.",
             "Warlord - always takes the best immediate gain. Greedy but fast.",
             "Strategist - simulates many futures and plays for the final score. A real challenge.",
             "Tactician - reads each rival, commits to an intention (defend, expand, retaliate...) and adapts as the match turns.",
@@ -35,6 +34,13 @@ namespace HexQuest
         static readonly string[] PolicyOptions = { "Autopilot plays", "Pass my turns" };
         static readonly string[] PolicyValues = { "autopilot", "pass" };
         static readonly string[] AdvisorOptions = { "Off", "On (marked assisted)" };
+        static readonly string[] CoachOptions = { "LLM coach", "Rule coach", "Fixed style" };
+        static readonly string[] CoachBlurbs =
+        {
+            "LLM coach: every few rounds an LLM (Groq) reads the board and may switch each computer player's style.",
+            "Rule coach: fixed rules switch styles (defend when losing land, plan ahead in the endgame).",
+            "Fixed style: every computer player keeps the style chosen here for the whole match.",
+        };
         static readonly string[] BoardOptions = { "Medium  (91 hexes)", "Large  (127 hexes)", "Huge  (169 hexes)" };
         static readonly string[] RoundOptions = { "20 rounds", "30 rounds", "40 rounds", "60 rounds" };
         static readonly int[] RoundValues = { 20, 30, 40, 60 };
@@ -53,7 +59,7 @@ namespace HexQuest
         UiButton addButton, startButton;
         Text blurb, seedText, statusText, offlineNote;
         Image statusDot;
-        UiCycler boardCycler, roundCycler, timerCycler, policyCycler, advisorCycler;
+        UiCycler boardCycler, roundCycler, timerCycler, policyCycler, advisorCycler, coachCycler;
         RectTransform seatPanel;
 
         protected override void OnBuild(RectTransform root)
@@ -186,36 +192,39 @@ namespace HexQuest
             var head = UIKit.AddText(panel, "The Quest", 40, Palette.Gold, TextAnchor.MiddleLeft, true).Shadow();
             head.rectTransform.Place(UIKit.TL, UIKit.TL, new Vector2(52f, -30f), new Vector2(500f, 60f));
 
-            Row(panel, "Board", -120f);
+            Row(panel, "Board", -112f);
             boardCycler = UIKit.Cycler(panel, "Board", BoardOptions, 0, idx => cfg.board_radius = 5 + idx, new Vector2(380f, 64f));
-            ((RectTransform)boardCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -108f), new Vector2(380f, 64f));
+            ((RectTransform)boardCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -100f), new Vector2(380f, 64f));
 
-            Row(panel, "Length", -204f);
+            Row(panel, "Length", -188f);
             roundCycler = UIKit.Cycler(panel, "Rounds", RoundOptions, 2, idx => cfg.rounds = RoundValues[idx], new Vector2(380f, 64f));
-            ((RectTransform)roundCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -192f), new Vector2(380f, 64f));
+            ((RectTransform)roundCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -176f), new Vector2(380f, 64f));
 
-            Row(panel, "Map seed", -288f);
+            Row(panel, "Map seed", -264f);
             seedText = UIKit.AddText(panel, "", 38, Palette.Cream, TextAnchor.MiddleCenter, false).Shadow();
-            seedText.rectTransform.Place(UIKit.TR, UIKit.TR, new Vector2(-150f, -276f), new Vector2(230f, 64f));
+            seedText.rectTransform.Place(UIKit.TR, UIKit.TR, new Vector2(-150f, -252f), new Vector2(230f, 64f));
             var dice = UIKit.RoundButton(panel, "Dice", "dice", () => { cfg.map_seed = UnityEngine.Random.Range(1, 99999); RefreshSeed(); }, 76f, new Color(0, 0, 0, 0));
-            ((RectTransform)dice.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-48f, -270f), new Vector2(76f, 76f));
+            ((RectTransform)dice.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-48f, -246f), new Vector2(76f, 76f));
             dice.Tip = "Roll a new map";
 
-            Row(panel, "Turn timer", -372f);
+            Row(panel, "Turn timer", -340f);
             timerCycler = UIKit.Cycler(panel, "Timer", TimerOptions, 2, idx => cfg.human_turn_seconds = TimerValues[idx], new Vector2(380f, 64f));
-            ((RectTransform)timerCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -360f), new Vector2(380f, 64f));
+            ((RectTransform)timerCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -328f), new Vector2(380f, 64f));
 
-            Row(panel, "If I drop", -456f);
+            Row(panel, "If I drop", -416f);
             policyCycler = UIKit.Cycler(panel, "Policy", PolicyOptions, 0, idx => cfg.disconnect_policy = PolicyValues[idx], new Vector2(380f, 64f));
-            ((RectTransform)policyCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -444f), new Vector2(380f, 64f));
+            ((RectTransform)policyCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -404f), new Vector2(380f, 64f));
 
-            Row(panel, "Advisor", -540f);
+            Row(panel, "Advisor", -492f);
             advisorCycler = UIKit.Cycler(panel, "Advisor", AdvisorOptions, 0, idx => cfg.assistance = idx == 1, new Vector2(380f, 64f));
-            ((RectTransform)advisorCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -528f), new Vector2(380f, 64f));
+            ((RectTransform)advisorCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -480f), new Vector2(380f, 64f));
 
-            UIKit.Divider(panel, 560f, UIKit.TC, new Vector2(0f, -618f));
+            Row(panel, "Coach", -568f);
+            coachCycler = UIKit.Cycler(panel, "Coach", CoachOptions, 0, idx => { cfg.style_coach = UserSettings.CoachValues[idx]; blurb.text = CoachBlurbs[idx]; }, new Vector2(380f, 64f));
+            ((RectTransform)coachCycler.transform).Place(UIKit.TR, UIKit.TR, new Vector2(-40f, -556f), new Vector2(380f, 64f));
 
-            offlineNote = UIKit.AddText(panel, "", 24, Palette.Gold, TextAnchor.UpperLeft, false).Shadow(1.5f);
+
+            offlineNote = UIKit.AddText(panel, "", 22, Palette.Gold, TextAnchor.UpperLeft, false).Shadow(1.5f);
             offlineNote.rectTransform.Place(UIKit.BL, UIKit.BL, new Vector2(52f, 14f), new Vector2(590f, 70f));
         }
 
@@ -239,6 +248,8 @@ namespace HexQuest
             timerCycler.SetIndex(ti < 0 ? 2 : ti, false);
             policyCycler.SetIndex(cfg.disconnect_policy == "pass" ? 1 : 0, false);
             advisorCycler.SetIndex(cfg.assistance ? 1 : 0, false);
+            int ci = Array.IndexOf(UserSettings.CoachValues, cfg.style_coach);
+            coachCycler.SetIndex(ci < 0 ? 0 : ci, false);
             RefreshSeed();
             RefreshSeats();
             blurb.text = Blurbs[StrategistIndex];
@@ -257,6 +268,15 @@ namespace HexQuest
             }
             SetStatus(Palette.Dim, "Contacting " + UserSettings.ServerUrl + " ...");
             if (CheckServer != null) CheckServer((ok, msg) => SetStatus(ok ? Palette.Good : Palette.Danger, msg));
+        }
+
+        /// <summary>Whether the server can reach the LLM (from GET /health); shown under the quest settings.</summary>
+        public void SetCoachNote(bool configured, string model)
+        {
+            if (offlineNote == null || UserSettings.UseMock) return;
+            offlineNote.text = configured
+                ? "LLM coach ready (" + model + ")."
+                : "No GROQ_API_KEY on the server: the LLM coach uses its rules instead (see README).";
         }
 
         void SetStatus(Color c, string text)

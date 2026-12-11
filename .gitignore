@@ -33,3 +33,6 @@ backend/*.db-*
 
 # standalone game build (tools/build_app.py)
 backend/dist/
+
+# secrets: the Groq API key for the LLM style coach (backend/.env, see the README)
+.env

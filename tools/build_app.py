@@ -16,7 +16,6 @@ The game starts Server/hexquest-server.exe itself and saves matches in the proje
 """
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 import zipfile
@@ -90,7 +89,7 @@ def make_zip() -> Path:
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         for path in GAME.rglob("*"):
             rel = path.relative_to(GAME)
-            if rel.parts and rel.parts[0] in skip_dirs or path.name == "server.log" or path.is_dir():
+            if rel.parts and rel.parts[0] in skip_dirs or path.name in ("server.log", ".env") or path.is_dir():
                 continue
             z.write(path, Path("HexQuest") / rel)
     print(f"zip: {dest} ({dest.stat().st_size / 1e6:.0f} MB)", flush=True)
