@@ -134,7 +134,7 @@ weights were tuned by hand; the score margin weighs most because it is what deci
 - **Oracle:** beats the Warlord in about 71% of two-player games. Each of its three training runs scored
   about 31 points more per game than the untrained version (95% confidence interval ±2).
 - **Strategist:** wins most often when all five play together (43% of five-player games), but takes
-  about 325 ms per move against the others' under 1 ms.
+  about 400 ms per move against the others' under 1 ms.
 - **Tactician:** on par with or slightly better than the Warlord (52-57% over 300 games).
 - **All of them against each other:** see [Agents as strategies: the game-theory view](#agents-as-strategies-the-game-theory-view).
 
@@ -771,7 +771,7 @@ Example: 100 games of five agents (`--agents learner planner adaptive greedy ran
 **Reading a result:** the Strategist wins 43% of five-player games (fair share 20%, interval 34-53%),
 then the Oracle 25% (18-34%). The Warlord (17%) and the Tactician (15%) overlap the Oracle's interval, so
 this tournament cannot separate those three; the Wanderer never wins. The Strategist pays for its lead in
-time: about 325 ms per move against 0.4 ms for the Oracle.
+time: about 400 ms per move against 0.5 ms for the Oracle (median on the development PC).
 
 ### Retrain the Oracle (about 6 minutes)
 
