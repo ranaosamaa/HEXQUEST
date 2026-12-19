@@ -24,11 +24,11 @@ from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, Ke
 from reportlab.platypus.tableofcontents import TableOfContents
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "HexQuest-Documentation.pdf"
+OUT = ROOT / "docs" / "HexQuest-Documentation.pdf"
 FONTS = ROOT / "Assets" / "Resources" / "Fonts"
 # Team and supervisors for the cover. Kept outside the repository (it is public): the folder that holds
 # HEXQUEST, or the file named by HEXQUEST_TEAM. Without it the cover has no names.
-TEAM = Path(os.environ.get("HEXQUEST_TEAM", ROOT.parent / "team.json"))
+TEAM = Path(os.environ.get("HEXQUEST_TEAM", ROOT / "docs" / "team.json"))
 
 NAVY, NIGHT, PANEL = colors.HexColor("#16213E"), colors.HexColor("#0B1022"), colors.HexColor("#24345E")
 GOLD, AMBER, CREAM = colors.HexColor("#F5C451"), colors.HexColor("#8A5A12"), colors.HexColor("#F6E7C1")
@@ -350,7 +350,9 @@ def convert(md: str):
             if i + 1 < len(lines) and lines[i + 1].strip().startswith("*") and not lines[i + 1].strip().startswith("**"):
                 cap = lines[i + 1].strip().strip("*")
                 i += 1
-            i += 1                                            # pictures are left out (one is added below)
+            if m.group(2) == "images/system_overview.png":    # the overview figure is kept
+                story += image(m.group(2), W - 2 * M, cap)
+            i += 1                                            # other pictures are left out (one is added below)
             continue
         b = re.match(r"^(\s*)([-*]|\d+\.)\s+(.*)", line)
         if b:

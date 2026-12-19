@@ -341,7 +341,7 @@
      "margin_ci": 10.913118791767655
     }
    },
-   "status": "accepted"
+   "status": "retired"
   },
   {
    "model_id": "e7f5d3e4",
@@ -474,6 +474,261 @@
    "file": "runs/20261129-140343-r2/learner_best.json",
    "file_hash": "fe079d129f39db22",
    "curve": "runs/20261129-140343-r2/training_log.csv",
+   "eval": {
+    "held_out_seed_base": 9000000,
+    "games": 400,
+    "vs_greedy": {
+     "games": 400,
+     "win_rate": 0.71,
+     "ci": [
+      0.6637006149990706,
+      0.7523040759490635
+     ],
+     "margin": 31.0475,
+     "margin_ci": 7.810156506922994
+    },
+    "untrained_vs_greedy": {
+     "games": 400,
+     "win_rate": 0.5025,
+     "ci": [
+      0.4537104387832728,
+      0.5512419980137288
+     ],
+     "margin": 0.36,
+     "margin_ci": 7.795429695143805
+    },
+    "margin_gain_vs_untrained": 30.69,
+    "margin_gain_ci": 1.96,
+    "significant": true,
+    "vs_random": {
+     "games": 100,
+     "win_rate": 1.0,
+     "ci": [
+      0.9630051925239981,
+      0.9999999999999999
+     ],
+     "margin": 312.53,
+     "margin_ci": 10.913118791767655
+    }
+   },
+   "status": "candidate"
+  },
+  {
+   "model_id": "04cbd498",
+   "parent_model_id": "f47c54da",
+   "algorithm": "linear value function, afterstate TD(lambda) / Monte Carlo targets, epsilon-greedy self-play",
+   "hyperparameters": {
+    "games": 3000,
+    "players": [
+     2,
+     3
+    ],
+    "alpha": 0.02,
+    "alpha_end": 0.002,
+    "lam": 0.5,
+    "l2": 0.0,
+    "eps_start": 0.2,
+    "eps_end": 0.03,
+    "self_play_frac": 0.5,
+    "freeze": [
+     "score_margin"
+    ],
+    "eval_every": 250,
+    "eval_games": 100,
+    "seed": 0,
+    "clip": 10.0,
+    "opponents": [
+     "greedy",
+     "adaptive",
+     "random",
+     "best"
+    ],
+    "opponent_weights": [
+     0.45,
+     0.15,
+     0.15,
+     0.25
+    ]
+   },
+   "training_seed": 0,
+   "code_commit": "f8cc0c9",
+   "rules_version": "1.1.0",
+   "games_trained": 3000,
+   "wall_clock_s": 126.5,
+   "created": "20261219-094453",
+   "file": "runs/20261219-094453-r0/learner_best.json",
+   "file_hash": "08d0a5446ce311b0",
+   "curve": "runs/20261219-094453-r0/training_log.csv",
+   "eval": {
+    "held_out_seed_base": 9000000,
+    "games": 400,
+    "vs_greedy": {
+     "games": 400,
+     "win_rate": 0.71,
+     "ci": [
+      0.6637006149990706,
+      0.7523040759490635
+     ],
+     "margin": 31.0475,
+     "margin_ci": 7.810156506922994
+    },
+    "untrained_vs_greedy": {
+     "games": 400,
+     "win_rate": 0.5025,
+     "ci": [
+      0.4537104387832728,
+      0.5512419980137288
+     ],
+     "margin": 0.36,
+     "margin_ci": 7.795429695143805
+    },
+    "margin_gain_vs_untrained": 30.69,
+    "margin_gain_ci": 1.96,
+    "significant": true,
+    "vs_random": {
+     "games": 100,
+     "win_rate": 1.0,
+     "ci": [
+      0.9630051925239981,
+      0.9999999999999999
+     ],
+     "margin": 312.53,
+     "margin_ci": 10.913118791767655
+    }
+   },
+   "status": "accepted"
+  },
+  {
+   "model_id": "1d9cd784",
+   "parent_model_id": "f47c54da",
+   "algorithm": "linear value function, afterstate TD(lambda) / Monte Carlo targets, epsilon-greedy self-play",
+   "hyperparameters": {
+    "games": 3000,
+    "players": [
+     2,
+     3
+    ],
+    "alpha": 0.02,
+    "alpha_end": 0.002,
+    "lam": 0.5,
+    "l2": 0.0,
+    "eps_start": 0.2,
+    "eps_end": 0.03,
+    "self_play_frac": 0.5,
+    "freeze": [
+     "score_margin"
+    ],
+    "eval_every": 250,
+    "eval_games": 100,
+    "seed": 1,
+    "clip": 10.0,
+    "opponents": [
+     "greedy",
+     "adaptive",
+     "random",
+     "best"
+    ],
+    "opponent_weights": [
+     0.45,
+     0.15,
+     0.15,
+     0.25
+    ]
+   },
+   "training_seed": 1,
+   "code_commit": "f8cc0c9",
+   "rules_version": "1.1.0",
+   "games_trained": 3000,
+   "wall_clock_s": 129.3,
+   "created": "20261219-094453",
+   "file": "runs/20261219-094453-r1/learner_best.json",
+   "file_hash": "614427890b0c2517",
+   "curve": "runs/20261219-094453-r1/training_log.csv",
+   "eval": {
+    "held_out_seed_base": 9000000,
+    "games": 400,
+    "vs_greedy": {
+     "games": 400,
+     "win_rate": 0.71,
+     "ci": [
+      0.6637006149990706,
+      0.7523040759490635
+     ],
+     "margin": 31.0675,
+     "margin_ci": 7.814813544071061
+    },
+    "untrained_vs_greedy": {
+     "games": 400,
+     "win_rate": 0.5025,
+     "ci": [
+      0.4537104387832728,
+      0.5512419980137288
+     ],
+     "margin": 0.36,
+     "margin_ci": 7.795429695143805
+    },
+    "margin_gain_vs_untrained": 30.71,
+    "margin_gain_ci": 1.96,
+    "significant": true,
+    "vs_random": {
+     "games": 100,
+     "win_rate": 1.0,
+     "ci": [
+      0.9630051925239981,
+      0.9999999999999999
+     ],
+     "margin": 312.53,
+     "margin_ci": 10.913118791767655
+    }
+   },
+   "status": "candidate"
+  },
+  {
+   "model_id": "5cb28f2d",
+   "parent_model_id": "f47c54da",
+   "algorithm": "linear value function, afterstate TD(lambda) / Monte Carlo targets, epsilon-greedy self-play",
+   "hyperparameters": {
+    "games": 3000,
+    "players": [
+     2,
+     3
+    ],
+    "alpha": 0.02,
+    "alpha_end": 0.002,
+    "lam": 0.5,
+    "l2": 0.0,
+    "eps_start": 0.2,
+    "eps_end": 0.03,
+    "self_play_frac": 0.5,
+    "freeze": [
+     "score_margin"
+    ],
+    "eval_every": 250,
+    "eval_games": 100,
+    "seed": 2,
+    "clip": 10.0,
+    "opponents": [
+     "greedy",
+     "adaptive",
+     "random",
+     "best"
+    ],
+    "opponent_weights": [
+     0.45,
+     0.15,
+     0.15,
+     0.25
+    ]
+   },
+   "training_seed": 2,
+   "code_commit": "f8cc0c9",
+   "rules_version": "1.1.0",
+   "games_trained": 3000,
+   "wall_clock_s": 133.2,
+   "created": "20261219-094453",
+   "file": "runs/20261219-094453-r2/learner_best.json",
+   "file_hash": "936d4014c7a691b6",
+   "curve": "runs/20261219-094453-r2/training_log.csv",
    "eval": {
     "held_out_seed_base": 9000000,
     "games": 400,

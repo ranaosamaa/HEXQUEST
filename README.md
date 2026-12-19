@@ -25,23 +25,38 @@ and keeps every match going when one of its machines fails.
 
 ## Contents
 
-1. [How the game works](#how-the-game-works)
-2. [The computer opponents](#the-computer-opponents)
-3. [Changing style during a match: the LLM style coach](#changing-style-during-a-match-the-llm-style-coach)
-4. [Playing together and other features](#playing-together-and-other-features)
-5. [Quick start: the downloadable game](#quick-start-the-downloadable-game)
-6. [Setting up the project](#setting-up-the-project)
-7. [Playing from the project](#playing-from-the-project)
-8. [The distributed server](#the-distributed-server)
-9. [How the server stays correct when things fail](#how-the-server-stays-correct-when-things-fail)
-10. [Measured performance](#measured-performance)
-11. [Working with the computer players](#working-with-the-computer-players)
-12. [Saved matches and replays](#saved-matches-and-replays)
-13. [Operations: health, backups, recovery, updates](#operations-health-backups-recovery-updates)
-14. [Building the downloadable game](#building-the-downloadable-game)
-15. [Reference](#reference)
-16. [What the project covers](#what-the-project-covers)
-17. [Common problems](#common-problems)
+1. [System overview](#system-overview)
+2. [How the game works](#how-the-game-works)
+3. [The computer opponents](#the-computer-opponents)
+4. [Changing style during a match: the LLM style coach](#changing-style-during-a-match-the-llm-style-coach)
+5. [Playing together and other features](#playing-together-and-other-features)
+6. [Quick start: the downloadable game](#quick-start-the-downloadable-game)
+7. [Setting up the project](#setting-up-the-project)
+8. [Playing from the project](#playing-from-the-project)
+9. [The distributed server](#the-distributed-server)
+10. [How the server stays correct when things fail](#how-the-server-stays-correct-when-things-fail)
+11. [Measured performance](#measured-performance)
+12. [Working with the computer players](#working-with-the-computer-players)
+13. [Saved matches and replays](#saved-matches-and-replays)
+14. [Operations: health, backups, recovery, updates](#operations-health-backups-recovery-updates)
+15. [Building the downloadable game](#building-the-downloadable-game)
+16. [Reference](#reference)
+17. [What the project covers](#what-the-project-covers)
+18. [Common problems](#common-problems)
+
+---
+
+## System overview
+
+![System overview](images/system_overview.png)
+*The big picture: one engine and one set of agents, used by the game server, the distributed deployment and every tool.*
+
+| Part | What it does |
+|---|---|
+| **Unity client** | The game the player sees: menus, lobby, board, inspector. It sends each move to the server over a WebSocket and draws the updates it gets back. |
+| **Game server** | Checks every move against the rules, runs the computer players (the agents) and saves every move and result in the database. |
+| **Distributed deployment** | The same game server run as several workers behind a gateway, with a matchmaker, a supervisor and Redis, so matches keep going when one machine fails. |
+| **Tools** | Tournaments, Oracle training, load tests and the game build, all using the same engine and agents. |
 
 ---
 
@@ -767,11 +782,15 @@ Example: 100 games of five agents (`--agents learner planner adaptive greedy ran
 |---|---|
 | ![Win rate](images/tournament_win_rate.png) | ![Score margin](images/tournament_score_margin.png) |
 | Win rate with its 95% interval; dashed line: the fair share | Score margin over the best rival in each game |
+| ![Head to head](images/tournament_head_to_head.png) | ![Time per decision](images/tournament_decision_time.png) |
+| Head to head: how often the row agent finished ahead of the column agent in the same game | Time per decision (log scale): median and 95th percentile |
 
 **Reading a result:** the Strategist wins 43% of five-player games (fair share 20%, interval 34-53%),
 then the Oracle 25% (18-34%). The Warlord (17%) and the Tactician (15%) overlap the Oracle's interval, so
 this tournament cannot separate those three; the Wanderer never wins. The Strategist pays for its lead in
-time: about 400 ms per move against 0.5 ms for the Oracle (median on the development PC).
+time: about 400 ms per move against 0.5 ms for the Oracle (median on the development PC). Head to head, the Strategist
+finishes ahead of every rival (60-70% of games), the Oracle ahead of the Tactician (65%) and the Warlord (61%), and
+every agent ahead of the Wanderer in every game.
 
 ### Retrain the Oracle (about 6 minutes)
 
@@ -783,6 +802,13 @@ It does four things:
 2. Tests each against the untrained version on games it never trained on.
 3. Records every version in `backend/models/registry.json` and writes a report to `backend/reports/`.
 4. Makes the best run the active Oracle only if its improvement is statistically supported.
+
+**Latest retraining (19 December 2026, report `backend/reports/learning_20261219-094453.md`):** the
+same settings as above, 9000 training games in about 6.5 minutes. All three runs again beat the Warlord in
+71% of held-out two-player games (95% interval 66-75%, untrained version 50%) and scored 30.7 ± 2.0 points
+more per game than the untrained version, so the result is the same as the previous training. The new
+run `04cbd498` was made the active Oracle; its learned weights differ from the previous ones by at most
+0.02 (for example `resources` 0.40, `income_here` 0.45, `expandable` -0.15, `late_resources` -0.19).
 
 Restart the server afterwards so it loads the new version. For the downloadable game, rebuild the server
 (see [Building the downloadable game](#building-the-downloadable-game)).
@@ -1121,7 +1147,8 @@ played with, so they still replay, and Oracle versions trained on older rules ar
 | `backend/deploy/` | PostgreSQL replication scripts used by Docker Compose (primary and hot standby) |
 | `backend/data/` | Saved matches (not in Git) |
 | `backend/reports/` | Tournament results and charts (`tournaments/`), training, performance and game-theory reports |
-| `tools/` | Build script, icon and art generators |
+| `tools/` | Build script, icon and art generators, the PDF generators |
+| `docs/` | The documentation, codebase guide, commands and work-division PDFs, the presentation, and `team.json` (the names on the documentation cover) |
 | `images/` | The screenshots in this README |
 | `Build/` | The built downloadable game (not in Git) |
 

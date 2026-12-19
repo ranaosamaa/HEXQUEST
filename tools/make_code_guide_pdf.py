@@ -24,7 +24,7 @@ import make_docs_pdf as base
 from make_docs_pdf import AMBER, INK, M, NAVY, PARCH, PARCH2, RULE, S, SOFT, H, W, heading, inline, table
 
 ROOT = base.ROOT
-OUT = ROOT / "HexQuest-Codebase-Guide.pdf"
+OUT = ROOT / "docs" / "HexQuest-Codebase-Guide.pdf"
 BACK = ROOT / "backend" / "hexquest"
 UNITY = ROOT / "Assets" / "Scripts"
 

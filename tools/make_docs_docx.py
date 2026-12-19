@@ -24,7 +24,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "HexQuest-Documentation.docx"
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "HexQuest-Documentation.docx"
 
 NAVY = RGBColor(0x1E, 0x2A, 0x4A)
 AMBER = RGBColor(0xA8, 0x6A, 0x12)

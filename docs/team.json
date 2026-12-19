@@ -1,0 +1,28 @@
+{
+  "supervisors": [
+    "Dr. Walaa Abdelhamid",
+    "Eng. Ahmed Mohamed"
+  ],
+  "students": [
+    [
+      "Rana Osama Ezzat",
+      "2023/08479"
+    ],
+    [
+      "Yomna Muhammed Abdelghany",
+      "2023/07773"
+    ],
+    [
+      "Yousef Ahmed El Sayed",
+      "2023/05681"
+    ],
+    [
+      "Abdulkader Adnan Ibrahim",
+      "2023/07019"
+    ],
+    [
+      "Ahmed Yasser Mohamed",
+      "2023/07881"
+    ]
+  ]
+}

@@ -3,7 +3,7 @@ HexQuest-Commands.pdf: every command for running each part of the project, and n
 
     backend/.venv/Scripts/python tools/make_commands_pdf.py
 
-Writes HexQuest-Commands.pdf in the project folder. Explanations live in the README and the documentation;
+Writes docs/HexQuest-Commands.pdf. Explanations live in the README and the documentation;
 this is the sheet to keep open while working. Each group says where its commands run.
 """
 from pathlib import Path
@@ -18,7 +18,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import CondPageBreak, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "HexQuest-Commands.pdf"
+OUT = ROOT / "docs" / "HexQuest-Commands.pdf"
 FONTS = ROOT / "Assets" / "Resources" / "Fonts"
 
 NAVY, AMBER, INK = colors.HexColor("#16213E"), colors.HexColor("#8A5A12"), colors.HexColor("#1E2235")
